@@ -4,10 +4,6 @@ A load balancer for OrcaSlicer slicing servers. Callers send every slice to one 
 balancer sends each job to whichever slicer is free, in an order you choose. Callers never pick a
 slicer and never see which one did the work.
 
-It suits any place with more than one machine that can slice. A common case is a fast desktop that
-is sometimes switched off, plus an always-on server: jobs go to the desktop when it is free and
-fall back to the server otherwise.
-
 It does a little more than a plain load balancer, which only forwards a request:
 
 - **It holds the job.** It takes the upload, answers at once with a job id, and keeps the job in
@@ -16,6 +12,38 @@ It does a little more than a plain load balancer, which only forwards a request:
   caller sees one clean result.
 - **It keeps the result.** The finished file is downloaded and served from here, so a caller can
   collect it even if the slicer has restarted since.
+
+## Where it fits
+
+It suits anywhere slicing is requested by a program (a web page, a bot, a pipeline) rather than by
+a person at a desktop slicer, and more than one machine could do the work.
+
+**A fast PC and an always-on server, at home.** The gaming PC slices ten times faster than the
+NAS, but it sleeps at night and reboots for updates. List the PC first with room for one job, and
+the NAS second. Jobs go to the PC whenever it is free and fall back to the NAS when it is busy or
+off. A job the PC drops mid-reboot runs again on the NAS, and whoever asked just sees it finish.
+This is the setup the balancer was built for.
+
+**A classroom at the end of the lesson.** Thirty students press "slice" in the same minute, and
+three lab PCs do the work. The waiting line takes the burst in order. Past its limit, a polite
+`503` with `Retry-After` tells the app to try again shortly rather than piling on. The status
+page, on the classroom screen, shows how long the line is and which machine has which job.
+
+**An instant quote for a print shop.** An online storefront slices every model a customer uploads,
+just to price it: print time and filament come back in the slicer's report. Most of those slices
+are never printed. Add workers for the busy season and drop them from the list afterwards.
+The upload limit and the line keep a careless or hostile flood from taking the shop down.
+
+**A build check for a library of models.** A repository of parametric parts (OpenSCAD, CadQuery)
+slices every model on every commit, to catch a change that makes a part unsliceable or doubles its
+print time. One CI run fans out a few hundred slices at once. The balancer spreads them over the
+slicers there are. A slicer's own failure comes back word for word, so the build log says which
+model failed and why.
+
+**A fleet that comes and goes.** Spot or preemptible cloud machines are cheap and can vanish
+mid-job. List them first, with one small always-on machine last as the floor. When one is
+reclaimed, the health checks take it out within half a minute, and any job it held runs again on
+another machine if it can still finish within the time budget.
 
 ## The slicers (workers)
 
