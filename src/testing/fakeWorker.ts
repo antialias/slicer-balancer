@@ -57,6 +57,8 @@ export class FakeWorker {
   postDelayMs = 0;
   /** Accept profile requests and never answer (a PC switched off mid-connect). */
   hangProfiles = false;
+  /** Delay before answering a profile GET (a busy NAS). */
+  profileDelayMs = 0;
   wsConnects = 0;
   private rawSockets = new Set<import("node:net").Socket>();
   /** A silent loss (Wi-Fi gone, no RST): open sockets stop reading, new connections are dropped. */
@@ -265,9 +267,13 @@ export class FakeWorker {
         this.profileWrites += 1;
         return this.send(res, 201, { name: "x" });
       }
-      if (!p[2]) return this.send(res, 200, [...this.profiles.keys()].filter((k) => k.startsWith(`${p[1]}/`)).map((k) => k.split("/")[1]));
-      const prof = this.profiles.get(`${p[1]}/${p[2]}`);
-      return prof ? this.send(res, 200, prof) : this.send(res, 500, { message: "Failed to read setting" });
+      const answer = (): void => {
+        if (!p[2]) return this.send(res, 200, [...this.profiles.keys()].filter((k) => k.startsWith(`${p[1]}/`)).map((k) => k.split("/")[1]));
+        const prof = this.profiles.get(`${p[1]}/${p[2]}`);
+        return prof ? this.send(res, 200, prof) : this.send(res, 500, { message: "Failed to read setting" });
+      };
+      if (this.profileDelayMs > 0) return void setTimeout(answer, this.profileDelayMs);
+      return answer();
     }
     this.send(res, 404, { detail: "Not Found" });
   }

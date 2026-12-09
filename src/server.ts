@@ -151,17 +151,23 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
 
   /** GET /profiles/... from the up workers in ladder order, then the others (the next one on a
    * transport error). The whole relay stays inside config.profileBudgetMs, under the gateway's 10 s:
-   * a switched-off attic can hang a connect rather than refuse it, so each try gets a share of what
-   * is left, never all of it. */
+   * a switched-off attic can hang a connect rather than refuse it, so no try gets all of it. The up
+   * workers share the budget less a reserve kept for the down ones (a down mark can be one missed
+   * poll), so at night, with the attic off, the NAS gets most of the time rather than half of it. */
   async function relayProfile(pathname: string, res: http.ServerResponse): Promise<void> {
     const up = pool.upWorkers();
-    const order = [...up, ...pool.workers.filter((w) => !up.includes(w))];
+    const down = pool.workers.filter((w) => !up.includes(w));
+    const order = [...up, ...down];
     const deadline = Date.now() + config.profileBudgetMs;
+    const reserveMs = up.length > 0 && down.length > 0 ? Math.floor(config.profileBudgetMs / 4) : 0;
     for (let i = 0; i < order.length; i++) {
       const w = order[i];
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
-      const share = Math.max(Math.min(500, remaining), Math.floor(remaining / (order.length - i)));
+      const isUp = i < up.length;
+      const spendable = isUp ? remaining - reserveMs : remaining;
+      const left = isUp ? up.length - i : order.length - i;
+      const share = Math.max(Math.min(500, remaining), Math.floor(spendable / left));
       try {
         const r = await fetch(`${w.cfg.url}${pathname}`, { signal: AbortSignal.timeout(share) });
         const body = Buffer.from(await r.arrayBuffer());

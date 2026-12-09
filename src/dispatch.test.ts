@@ -624,6 +624,18 @@ describe("review fixes", () => {
     expect(await r.json()).toEqual({ name: "pla-basic", from: "nas" });
   });
 
+  it("profile relay gives the one up worker most of the budget when the other is down", async () => {
+    const { attic, nas } = await fakes();
+    attic.health = null; // the attic PC switched off at night: down by health
+    nas.profileDelayMs = 600; // a busy NAS, slower than an even split of the 1 s budget
+    nas.profiles.set("filaments/pla-basic", { name: "pla-basic", from: "nas" });
+    const { base, app } = await start(config(attic, nas));
+    expect([app.pool.get("attic")!.up, app.pool.get("nas")!.up]).toEqual([false, true]);
+    const r = await fetch(`${base}/profiles/filaments/pla-basic`);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ name: "pla-basic", from: "nas" });
+  });
+
   it("fix 4: close() resolves with a caller's event socket and a worker socket open", async () => {
     const { attic, nas } = await fakes();
     attic.plans.push({ gate: new Promise(() => {}) });
