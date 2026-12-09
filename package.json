@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A load balancer for OrcaSlicer workers: takes the orca-slicer service name and sends each slice to whichever worker is free (the attic first). Durable jobs in SQLite (node:sqlite), bodies on disk.",
+  "description": "A load balancer for OrcaSlicer workers: callers slice at one address and each job goes to the first free worker in a chosen order, with re-runs on a lost worker. Durable jobs in SQLite (node:sqlite), bodies on disk.",
   "engines": {
     "node": ">=22.13"
   },
