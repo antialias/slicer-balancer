@@ -13,9 +13,26 @@ README general; anything particular to the house goes in `deploy/house/`.
   goes through. Commit as you go; push only once the owner has OKed the change. Avoid pushing
   while a slice is running (`GET /workers` shows jobs running and waiting); a deploy mid-slice is
   survivable, not free.
-- **The callers' contract is THH's worker API** (`docker/orca-slicer-api/server/app.py` in
-  `antialias/things-haunt-house`, written down in `docs/worker-api.md`). Change what callers see
-  only together with THH, and keep `docs/worker-api.md` true to it.
-- **Verify:** `npm run typecheck` and `npm test` (offline; fake workers in-process). Add a test
-  for a fixed bug or new behaviour.
-- **Never build images on the laptop**; CI builds them.
+- **The callers' contract is the worker API** (`docs/worker-api.md`), implemented by `worker/`
+  (moved here from things-haunt-house, 2026-12-09) and by the tests' fake worker. THH's gateway
+  and HauntBot call it: change what callers see only together with THH, and keep the doc, the
+  worker and the fake in agreement.
+- **`worker/` is AGPL-3.0**, built on afkfelix/orca-slicer-api and OrcaSlicer; the rest is MIT.
+  The house's workers are pinned to an image built before the move (THH's compose and the
+  platform repo); moving them to a published worker image is a supervised Orca bump
+  (THH `docs/runbook-orca-bump.md`).
+- **Verify:** `npm run typecheck` and `npm test` (offline; fake workers in-process); for
+  `worker/`, its pytest suite (`worker/README.md`, "Testing"). Add a test for a fixed bug or new
+  behaviour.
+- **Never build images on the laptop**; CI builds them: Woodpecker the house's balancer image,
+  GitHub Actions the published images.
+
+## Releasing
+
+1. Bump `version` in `package.json` (`npm version X.Y.Z --no-git-tag-version`), commit, and land
+   it as usual (origin, then github).
+2. Tag `vX.Y.Z` and push the tag to origin, then github. `.github/workflows/release.yml` builds
+   and publishes both images to ghcr.io; Woodpecker ignores tags.
+3. `npm publish` (its prepack builds `dist/`; needs the owner's npm login).
+4. In `antialias/homebrew-tap`, point `Formula/slicer-balancer.rb` at the new npm tarball and its
+   sha256 (`curl -sL <tarball> | shasum -a 256`), `brew audit --strict slicer-balancer`, push.

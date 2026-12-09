@@ -5,8 +5,9 @@ front of any number of workers that speak this API, and speaks the same API to i
 a caller cannot tell the balancer from a single worker. Point a client at one worker today and at
 the balancer tomorrow without changing it.
 
-This page is what the balancer needs from a worker. `src/testing/fakeWorker.ts` implements it for
-the tests. No worker image is published with this repository.
+This page is what the balancer needs from a worker. `worker/` implements it with OrcaSlicer (its
+`server/app.py`), and `src/testing/fakeWorker.ts` implements it for the tests. Keep all three
+in agreement.
 
 Bodies are JSON unless stated otherwise. A refusal carries `{"message": "…"}`.
 

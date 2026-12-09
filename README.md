@@ -60,8 +60,11 @@ another machine if it can still finish within the time budget.
 A worker is any server that speaks the [worker API](docs/worker-api.md): an asynchronous job API
 around the OrcaSlicer CLI (upload a model and get a job id, follow its progress over a WebSocket,
 then download the result). The balancer speaks the same API to its callers, so a client written
-for one worker works unchanged against the balancer. No worker image is published with this
-repository.
+for one worker works unchanged against the balancer.
+
+`worker/` is one: OrcaSlicer's CLI behind that API, published as
+`ghcr.io/antialias/slicer-balancer-worker` (x86_64). Its README covers running it, profiles and
+building it. It is AGPL-3.0, as OrcaSlicer is; the balancer is MIT.
 
 Every worker behind one balancer should run the same Orca version with the same profile library:
 a re-run may land on another worker, and a profile read is answered by whichever worker is up.
@@ -169,12 +172,20 @@ The page is three files in `page/` (no build). Its design is `docs/design/status
 
 ## Running it
 
-The image is built from the repository root (`Dockerfile`; Node 22.17, run by `tsx` with no build
-step). `deploy/example/docker-compose.yml` is a starting point: two workers, a data folder and a
-health check. The essentials:
+Three ways, all reading the same settings:
+
+- **Docker:** `ghcr.io/antialias/slicer-balancer` (amd64 and arm64). `deploy/example/docker-compose.yml`
+  runs it with a worker beside it and a second worker on another machine.
+- **npm** (Node 22.13 or newer): `npx slicer-balancer --env-file slicer-balancer.env`, or
+  `npm install -g slicer-balancer`. `deploy/example/slicer-balancer.env` is a settings file to
+  start from.
+- **Homebrew:** `brew install antialias/tap/slicer-balancer`, set the workers in
+  `$(brew --prefix)/etc/slicer-balancer.env`, then `brew services start slicer-balancer`.
+
+`slicer-balancer --help` lists the essentials:
 
 - Set `SLICER_WORKERS` and each worker's `SLICER_WORKER_<NAME>_URL`.
-- Mount a persistent folder at `DATA_DIR` (`/data`): the job store lives there.
+- Keep `DATA_DIR` on persistent storage: the job store lives there.
 - Point callers at `http://<balancer>:3000` instead of a worker.
 - **Logs** go to stdout. There is one line per finished job (`slice done job=… worker=… attempt=…
   queued_ms=… slice_ms=… in_bytes=… out_bytes=… outcome=…`) and one per re-run (`failover job=…
@@ -207,7 +218,7 @@ health check. The essentials:
 | `SLICER_PROFILE_BUDGET_S` | `8` | A whole profile read, every worker tried |
 | `SLICER_JOB_TTL_S` | `900` | Keep a finished job this long |
 | `SLICER_PAGE_SUBTITLE` | `slicer-balancer` | The status page's line under its title |
-| `DATA_DIR` | `/data` | The job store |
+| `DATA_DIR` | `./data` (`/data` in the image) | The job store |
 | `PORT` | `3000` | |
 
 ## Developing
@@ -216,6 +227,8 @@ health check. The essentials:
 npm ci
 npm run typecheck   # tsc --noEmit
 npm test            # vitest: in-process fake workers, offline
+npm run build       # esbuild: src/ into dist/index.js, the published command
+npm run dev         # run from src/ with tsx
 ```
 
 To look at the page, run the balancer against two fake workers (the tests' `FakeWorker`) and open
@@ -225,7 +238,8 @@ phone width.
 The fake worker (`src/testing/fakeWorker.ts`) implements the worker API and can be scripted:
 delay, drop the stream, die, restart, a slicer failure, a killed slice, a version. Like the worker
 it was modelled on, its DELETE drops the record while the "slice" keeps occupying the machine.
-Node 22.13 or newer (unflagged `node:sqlite`); the image pins 22.17. Set `SLICER_TEST_LOG=1` to
+Node 22.13 or newer (unflagged `node:sqlite`); the image pins 22.17. The worker has its own
+tests (`worker/README.md`, "Testing"). Set `SLICER_TEST_LOG=1` to
 see the balancer's log lines during the tests.
 
 ## Deployments
@@ -235,5 +249,5 @@ for, with its own README.
 
 ## Licence
 
-MIT: see `LICENSE`. The logo and pictures are in `docs/brand/`: `logo.svg`, `logo-dark.svg`,
+MIT: see `LICENSE`. `worker/` is AGPL-3.0 (`worker/LICENSE`). The logo and pictures are in `docs/brand/`: `logo.svg`, `logo-dark.svg`,
 `mark.svg`, `icon.svg`, the banner `hero.png`, and `social.jpg` for link previews.

@@ -1,8 +1,10 @@
-# A starting point: the balancer in front of two workers that speak docs/worker-api.md.
+# A starting point: the balancer and a worker on this host, and a faster worker on another machine.
 #
-#   1. Set each worker's URL below (and its capacity: slices it may run at once).
-#   2. From the repository root: docker compose -f deploy/example/docker-compose.yml up -d --build
-#   3. Point your callers at http://<this host>:3000 instead of a worker.
+#   1. On the other machine, run a worker too (worker/README.md, "Running it"), and set its
+#      address below. Or remove "desktop" and run this host's worker alone.
+#   2. Put your OrcaSlicer profiles in ./profiles/{printers,presets,filaments}/, the same on every
+#      worker, or have your callers upload them with each slice.
+#   3. docker compose up -d, and point your callers at http://<this host>:3000.
 #
 # The status page is at http://<this host>:3000/. The balancer has no sign-in of its own: keep
 # this port on a private network (see "The status page" in the README).
@@ -10,8 +12,7 @@ name: slicer-balancer
 
 services:
   slicer-balancer:
-    build: ../..
-    image: slicer-balancer:local
+    image: ghcr.io/antialias/slicer-balancer:0.1
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -22,14 +23,20 @@ services:
       - SLICER_WORKER_DESKTOP_URL=http://192.0.2.10:3000
       - SLICER_WORKER_DESKTOP_CAPACITY=1
       - SLICER_WORKER_DESKTOP_LABEL=Desktop
-      - SLICER_WORKER_SERVER_URL=http://192.0.2.20:3000
+      - SLICER_WORKER_SERVER_URL=http://worker:3000
       - SLICER_WORKER_SERVER_CAPACITY=2
       - SLICER_WORKER_SERVER_LABEL=Server
       # A worker that reports another Orca version is not used.
-      # - SLICER_EXPECTED_ORCA_VERSION=2.4.1
+      - SLICER_EXPECTED_ORCA_VERSION=2.4.1
       # A little under your callers' own timeout, so they hear why a job failed.
       # - SLICER_JOB_BUDGET_S=170
       # Every other setting, with its default: the README's Settings table.
     volumes:
       # The job store: keep it across restarts, so jobs in flight are picked up again.
       - ./data:/data
+
+  worker:
+    image: ghcr.io/antialias/slicer-balancer-worker:orca2.4.1
+    restart: unless-stopped
+    volumes:
+      - ./profiles:/data

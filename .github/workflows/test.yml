@@ -1,0 +1,35 @@
+# The public copy's checks. The house's own CI (Woodpecker, on git.dev.abaci.one) runs the
+# balancer's tests again before it deploys; this one also runs the worker's.
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  balancer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.17"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: The package builds and its command runs
+        run: npm run build && ./dist/index.js --version
+
+  worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --no-project --with-requirements server/requirements.txt --with pytest --with httpx python -m pytest tests
