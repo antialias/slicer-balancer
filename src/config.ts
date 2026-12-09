@@ -89,7 +89,7 @@ export function parseWorkers(env: NodeJS.ProcessEnv): WorkerConfig[] {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: num(env, "PORT", 3000),
-    dataDir: env.DATA_DIR || "/data",
+    dataDir: env.DATA_DIR || "data",
     workers: parseWorkers(env),
     expectedOrcaVersion: env.SLICER_EXPECTED_ORCA_VERSION || null,
     jobBudgetMs: num(env, "SLICER_JOB_BUDGET_S", 170) * 1000,

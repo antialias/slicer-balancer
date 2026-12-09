@@ -2,8 +2,10 @@ node_modules
 dist
 *.log
 .git
+.github
 .woodpecker
 deploy
 docs
+worker
 src/testing
 src/**/*.test.ts

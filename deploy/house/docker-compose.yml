@@ -48,13 +48,6 @@ services:
       - SLICER_PAGE_SUBTITLE=slicer-balancer · orca-slicer:3000
     volumes:
       - /volume1/docker/slicer-balancer/data:/data
-    healthcheck:
-      # The image has no curl; node answers. /health is 200 whenever the server is up.
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
     labels:
       # Pinned to this deploy's tag and recreated by each deploy; Watchtower stays off it.
       - "com.centurylinklabs.watchtower.enable=false"

@@ -1,26 +1,53 @@
 {
   "name": "slicer-balancer",
   "version": "0.1.0",
-  "private": true,
+  "description": "A load balancer for OrcaSlicer slicing servers: callers slice at one address, and each job goes to whichever slicer is free.",
   "license": "MIT",
+  "author": "Thomas Hallock",
+  "homepage": "https://github.com/antialias/slicer-balancer#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/antialias/slicer-balancer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/antialias/slicer-balancer/issues"
+  },
+  "keywords": [
+    "orcaslicer",
+    "slicer",
+    "3d-printing",
+    "load-balancer",
+    "bambu",
+    "self-hosted"
+  ],
   "type": "module",
-  "description": "A load balancer for OrcaSlicer workers: callers slice at one address and each job goes to the first free worker in a chosen order, with re-runs on a lost worker. Durable jobs in SQLite (node:sqlite), bodies on disk.",
+  "bin": {
+    "slicer-balancer": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "page",
+    "deploy/example/slicer-balancer.env"
+  ],
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/index.js",
+    "prepack": "npm run build",
     "dev": "tsx src/index.ts",
-    "start": "tsx src/index.ts",
+    "start": "node dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "tsx": "^4.19.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
     "@types/ws": "^8.5.13",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.19.2",
     "typescript": "^5.7.0",
     "vitest": "^3.2.4"
   }

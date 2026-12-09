@@ -19,7 +19,7 @@ steps:
       - npm test
 
   # Daemonless Buildah on the agent's shared layer store (platform CONTRACTS.md, "CI (Woodpecker)").
-  # The dependencies stage is built first under a cache tag of its own, so a source-only commit
+  # The dependency stages are built first under cache tags of their own, so a source-only commit
   # reuses it and the wrapper's push skips the layers the registry already has (house:container-images).
   - name: build-and-push-image
     image: quay.io/buildah/stable:v1.43.4
@@ -37,6 +37,7 @@ steps:
       - echo "$GITEA_TOKEN" | buildah login git.dev.abaci.one -u antialias --password-stdin
       # --format docker: a plain manifest, which the NAS pulls.
       - /var/lib/ci-buildah/build --layers --format docker --target prod-deps -t localhost/ci-cache/slicer-balancer:prod-deps .
+      - /var/lib/ci-buildah/build --layers --format docker --target build-deps -t localhost/ci-cache/slicer-balancer:build-deps .
       - /var/lib/ci-buildah/build --layers --format docker -t $IMAGE -t localhost/ci-cache/slicer-balancer:final .
       - /var/lib/ci-buildah/push $IMAGE
       - buildah rmi $IMAGE

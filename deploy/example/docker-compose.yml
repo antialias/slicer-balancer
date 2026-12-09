@@ -33,10 +33,3 @@ services:
     volumes:
       # The job store: keep it across restarts, so jobs in flight are picked up again.
       - ./data:/data
-    healthcheck:
-      # The image has no curl; node answers. /health is 200 whenever the server is up.
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
