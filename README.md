@@ -1,0 +1,112 @@
+# slicer-dispatch — the slicer dispatcher
+
+Callers slice at `http://orca-slicer:3000`: the gateway (`ORCA_SLICER_URL`, `gateway/slicer.py`)
+and HauntBot's bambu-printer skill (`bambu_slice.py`). That name is this service. It speaks the
+OrcaSlicer worker's wire contract exactly (`docker/orca-slicer-api/server/app.py`) and sends each
+slice to one of two workers running the same image by the same registry digest:
+
+| Ladder | Worker | Capacity |
+|---|---|---|
+| 1 | `attic`, the owner's PC, `http://192.168.86.46:3100` (3–10× faster) | 1 slice at a time |
+| 2 | `nas`, the `orca-slicer-nas` service, `http://orca-slicer-nas:3000` | unbounded |
+
+Every job goes to whichever worker is free; when both are, the attic. Outputs differ slightly
+between the machines (first-layer bed-mesh bounds, a fraction of a gram, last-digit coordinates);
+the bar is the same print, not the same file (owner, 2026-12-09), so a failover may re-run a
+slice on the other machine. The design is the slicer plan's §3.
+
+## What it does
+
+- `POST /slice` stores the request body under `/data/jobs/<id>/`, inserts the job and answers
+  `202 {jobId}` before touching a worker. A request with no `file` part is refused with 400 as
+  the worker would.
+- `WS /slice/{id}/events` replays the job's events from the start, then live: the dispatcher's
+  `{"stage":"queued"}`, the worker's `running` events verbatim, and exactly one terminal event.
+  No event names a worker or mentions a retry; after a failover the `running` events start again
+  from "starting slicer".
+- `GET /slice/{id}` is the status snapshot (`status, stage, report, error, diagnostic`).
+- `GET /slice/{id}/result` is served from the dispatcher's own copy, downloaded from the worker
+  before `done` is emitted. `409` before done, `404` for an unknown job.
+- `DELETE /slice/{id}` cancels on the worker and drops the job here. Jobs also expire 15 min after
+  they end.
+- `GET /profiles/{category}[/{name}]` is relayed to the first up worker (the libraries are
+  identical by construction). Profile writes are `405`: one would desynchronise the libraries.
+- `GET /health`: `{ok, orcaVersion, workers:[…]}`. `ok` = at least one worker up. `orcaVersion`
+  is the version every up worker reports, else `null`. Today's worker image reports none, so it
+  is `null` and the gateway's #336 tripwire says "undetermined", as before the dispatcher.
+- `GET /workers`: the operator view: the ladder, each worker's health, reason, in-flight count,
+  cooldown and slice times, and the last 50 attempts (`worker, attempt, queuedMs, sliceMs,
+  bytesIn, bytesOut, outcome`).
+
+## Choosing a worker, and failing over
+
+- Each worker's `/health` is polled every 10 s (3 s timeout). **Up** = it answered `ok:true`; a
+  worker that reports an `orcaVersion` different from `SLICER_EXPECTED_ORCA_VERSION` is not up
+  (logged). A worker that reports no version is up.
+- **Accepting** = up, under its capacity, and not cooling down. A transport failure (unreachable,
+  5xx, a stream that cannot be held) cools a worker down for 60 s.
+- A job goes to the first accepting worker in ladder order. If none is, it waits in FIFO order;
+  if none becomes free within the 170 s budget it fails with `diagnostic.component = "dispatch"`.
+- **Re-run on the other worker** when: the submit is refused (5xx) or unreachable; the event
+  stream drops twice in a row (or stops answering pings) and the worker's `GET /slice/{id}` is
+  unreachable or 404; the worker says the job is unknown; the result download fails; or the
+  slice died of infrastructure (`exitCode` 137, -9 or 143, or `Killed` / `out of memory`). Each
+  worker is tried at most once per job, and a re-run starts only if the time used so far plus
+  that worker's shortest recorded slice (20 s if none) fits in the budget; otherwise the job
+  fails at once.
+- **Never re-run** a slicer's own failure (exit 155, RC 156/139, a non-zero Orca `return_code`):
+  it is relayed verbatim, so the gateway's `classify_slice_failure` keeps working. A 4xx from a
+  worker's submit is the request's fault and is not re-run either.
+- A slice that is running is never cut off by the dispatcher: the gateway gives up at its own
+  180 s, and HauntBot waits longer.
+
+Logs: one line per finished job (`slice done job=… worker=… attempt=… queued_ms=… slice_ms=…
+in_bytes=… out_bytes=… outcome=…`) and one per failover (`failover job=… from=… to=… cause=…`).
+
+## Durable jobs
+
+SQLite through `node:sqlite` (`/data/dispatch.sqlite`: `jobs`, `events`, `slices`) and the bodies
+on disk under `/data/jobs/<id>/`. The service is recreated on every deploy; on boot every
+unfinished job is picked up again: a job a worker holds is followed on that worker (its events
+replay, and the ones already relayed are skipped), a job the worker lost is re-run on the other
+within the budget, and a job that never reached a worker is queued again. A deploy mid-slice is
+survivable; still avoid one.
+
+## Environment
+
+| Variable | Default | |
+|---|---|---|
+| `SLICER_WORKERS` | — (required) | The ladder, in order: `attic,nas` |
+| `SLICER_WORKER_<NAME>_URL` | — (required) | Each worker's base URL |
+| `SLICER_WORKER_<NAME>_CAPACITY` | unbounded | Concurrent slices; `0` = unbounded |
+| `SLICER_EXPECTED_ORCA_VERSION` | unset | A worker reporting another version is not used |
+| `SLICER_JOB_BUDGET_S` | `170` | Waiting and failover budget (under the gateway's 180 s) |
+| `SLICER_HEALTH_INTERVAL_S` | `10` | Health poll interval |
+| `SLICER_HEALTH_TIMEOUT_S` | `3` | Health poll timeout |
+| `SLICER_COOLDOWN_S` | `60` | No new work after a transport failure |
+| `SLICER_RETRY_ESTIMATE_S` | `20` | Slice-time estimate for a worker with no finished slice |
+| `SLICER_JOB_TTL_S` | `900` | Keep a finished job this long |
+| `DATA_DIR` | `/data` | The job store |
+| `PORT` | `3000` | |
+
+Compose sets them on the `orca-slicer` service (`docker-compose.yml`). To route around the attic
+without a deploy, set `SLICER_WORKERS=nas` in the NAS `.env` and `docker compose up -d orca-slicer`.
+
+## Rollback
+
+Revert the cutover commit (the one that made `orca-slicer` this service) and push: the NAS worker
+takes the `orca-slicer` name back. On the NAS without a deploy, restore `docker-compose.yml.prev`
+(each deploy writes it) and `docker compose up -d --remove-orphans`.
+
+## Developing
+
+```sh
+cd slicer-dispatch
+npm ci
+npm run typecheck   # tsc --noEmit
+npm test            # vitest: in-process fake workers, offline
+```
+
+The fake worker (`src/testing/fakeWorker.ts`) implements the worker's contract and is scriptable
+(delay, drop the stream, die, restart, a slicer failure, an infrastructure death, a version).
+Node 22.13 or newer (unflagged `node:sqlite`); the image pins 22.17.
