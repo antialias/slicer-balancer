@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64.00 64.00" width="256" height="256" role="img" aria-label="slicer-balancer"><title>slicer-balancer</title>
+<rect width="64" height="64" rx="14" fill="#141414"/>
+<g transform="translate(9.6 8.6) scale(0.7)" fill="none" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+  <clipPath id="iconl"><rect x="0" y="0" width="32" height="64"/></clipPath>
+  <clipPath id="iconr"><rect x="32" y="0" width="32" height="64"/></clipPath>
+  <path d="M32 27 V29 Q32 35 26 35 H25 Q19 35 19 41 V42.5" stroke="#F08A00" clip-path="url(#iconl)"/>
+  <path d="M32 27 V29 Q32 35 38 35 H39 Q45 35 45 41 V42.5" stroke="#08746C" clip-path="url(#iconr)"/>
+  <path d="M32 5 L38.93 9 L38.93 17 L32 21 L25.07 17 L25.07 9 Z M32 21 V27" stroke="#FFFFFF" stroke-linecap="butt"/>
+  <path d="M13 48 H25 M13 52.5 H25 M13 57 H25" stroke="#F08A00"/>
+  <path d="M39 48 H51 M39 52.5 H51 M39 57 H51" stroke="#08746C"/>
+</g>
+</svg>

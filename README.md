@@ -1,8 +1,18 @@
-# slicer-balancer
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo.svg" alt="slicer-balancer" width="400">
+  </picture>
+</p>
 
-A load balancer for OrcaSlicer slicing servers. Callers send every slice to one address, and the
-balancer sends each job to whichever slicer is free, in an order you choose. Callers never pick a
-slicer and never see which one did the work.
+<p align="center"><b>One address. Every slicer.</b><br>A load balancer for OrcaSlicer slicing servers.</p>
+
+<p align="center">
+  <img src="docs/brand/hero.png" alt="Models ride a conveyor into the balancer, which sends each one to whichever slicer is free: a desktop, a NAS or a server rack." width="100%">
+</p>
+
+Callers send every slice to one address, and the balancer sends each job to whichever slicer is
+free, in an order you choose. Callers never pick a slicer and never see which one did the work.
 
 It does a little more than a plain load balancer, which only forwards a request:
 
@@ -222,3 +232,8 @@ see the balancer's log lines during the tests.
 
 `deploy/example/` is the starting point above. `deploy/house/` is the deployment this was built
 for, with its own README.
+
+## Licence
+
+MIT: see `LICENSE`. The logo and pictures are in `docs/brand/`: `logo.svg`, `logo-dark.svg`,
+`mark.svg`, `icon.svg`, the banner `hero.png`, and `social.jpg` for link previews.

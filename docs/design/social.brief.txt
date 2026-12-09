@@ -1,0 +1,10 @@
+Use case: illustration-story
+Asset type: wide hero banner at the top of a software project's README (an open-source load balancer that sends 3D-printing slice jobs to whichever slicing computer is free)
+Primary request: a mid-century travel-poster illustration of a railway junction, as a metaphor for jobs being switched to whichever machine is free.
+Scene/backdrop: a railway junction at golden dusk, seen from slightly above, rolling hills and a warm sky.
+Subject: a short freight train approaches a tall signal-box tower at a switch. Its open wagons carry neat stacks of coloured slabs (like sliced layers of a 3D print). Beyond the switch the tracks split: the main line runs to a sleek modern engine shed painted amber, a branch line runs to a sturdy engine shed painted teal. The signal lights on the tower glow amber and teal.
+Style/medium: flat shapes, limited palette, bold silhouettes, subtle paper grain, 1950s travel poster.
+Composition/framing: wide; the switch at the centre, the train entering from the left; a clear band across the top for the title.
+Color palette: amber #F08A00, teal #08746C, ink #141414, cream #F3EAD7, warm grey.
+Text (verbatim): across the top in a bold condensed poster typeface, cream colour: "SLICER-BALANCER". Beneath it, smaller: "Every job finds a free slicer". No other text anywhere.
+Constraints: no real railway or brand logos; no boat models.

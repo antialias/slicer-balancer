@@ -1,0 +1,8 @@
+Use case: logo-brand
+Asset type: logo concept presentation board for an open-source software project (a load balancer that sends 3D-printing slice jobs to whichever slicing computer is free)
+Style/medium: flat vector logo design, crisp geometric shapes, even stroke weights, rounded joins, no gradients, no shadows, no 3D rendering, no texture, no photorealism. Must stay legible at 32 px.
+Color palette: amber #F08A00, teal #08746C, near-black ink #141414, on pure white #FFFFFF. Nothing else.
+Composition/framing: a clean presentation board on white. Centre: the primary lockup large: the mark on the left, the wordmark on the right. Below it, in a row with generous spacing: the mark alone at small size; the mark reversed in white on an ink #141414 rounded square (an app icon); the mark alone in one colour (ink). Generous margins, nothing touching the edges.
+Text (verbatim): the wordmark reads "slicer-balancer" (s-l-i-c-e-r hyphen b-a-l-a-n-c-e-r), all lowercase, in a clean modern geometric sans-serif, ink colour. No other text anywhere: no captions, no labels, no taglines, no colour codes.
+Constraints: an original mark; no existing brand logos; no 3D printer brand references; no boat models.
+Primary request: Mark concept "Fork": a short vertical line drops from a small hexagonal print nozzle at the top and splits into a Y shape, two lanes curving apart, the left lane amber and the right lane teal. Each lane ends in a small stack of three short horizontal rounded bars (printed layers) in its own colour. Monoline, rounded line caps, like a well-made interface icon.

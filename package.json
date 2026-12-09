@@ -2,6 +2,7 @@
   "name": "slicer-balancer",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "A load balancer for OrcaSlicer workers: callers slice at one address and each job goes to the first free worker in a chosen order, with re-runs on a lost worker. Durable jobs in SQLite (node:sqlite), bodies on disk.",
   "engines": {

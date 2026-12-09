@@ -1,0 +1,10 @@
+Use case: illustration-story
+Asset type: wide hero banner at the top of a software project's README (an open-source load balancer that sends 3D-printing slice jobs to whichever slicing computer is free)
+Primary request: a clean flat isometric technical illustration of slice jobs being shared out between different computers.
+Scene/backdrop: pure white background, lots of white space, no floor texture.
+Subject: on the left, a short conveyor carries four simple light-grey low-poly 3D models (a vase, a gear, a phone stand, a small rocket), each sitting on a small file card. The conveyor enters a compact central box, the balancer: a sleek ink #141414 box with one amber light and one teal light on its front. From the box, three smooth tracks fan out to the right toward three different machines: a tall desktop computer tower with an amber accent, a compact two-bay NAS box with a teal accent, and a small server rack with a violet #6A4FC8 accent. Small stacks of horizontal layer slabs travel along each track in that track's colour. Each machine has a small progress bar.
+Style/medium: flat isometric vector illustration, crisp edges, consistent 30-degree isometric angles, light grey shading only, no gradients, no photorealism.
+Composition/framing: the scene runs left to right across the middle; the top-left quarter is left empty for the title.
+Color palette: ink #141414, amber #F08A00, teal #08746C, violet #6A4FC8, light greys, white.
+Text (verbatim): top-left, large bold ink sans-serif: "slicer-balancer". Directly beneath, smaller, grey: "One address. Every slicer." No other text anywhere: no labels on the machines, no brand names, no numbers.
+Constraints: no real brand logos; no boat models.
