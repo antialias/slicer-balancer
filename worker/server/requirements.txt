@@ -1,0 +1,5 @@
+# Owned sidecar server (#316). Pinned loosely: this layer rebuilds rarely and has no lockfile;
+# the API surface used (FastAPI routing/WS, uvicorn, multipart parsing) is stable across minors.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
