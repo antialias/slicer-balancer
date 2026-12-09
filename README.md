@@ -8,7 +8,7 @@ slice to one of two workers running the same image by the same registry digest:
 | Ladder | Worker | Capacity |
 |---|---|---|
 | 1 | `attic`, the owner's PC, `http://192.168.86.46:3100` (3–10× faster) | 1 slice at a time |
-| 2 | `nas`, the `orca-slicer-nas` service, `http://orca-slicer-nas:3000` | unbounded |
+| 2 | `nas`, the `orca-slicer-nas` service, `http://orca-slicer-nas:3000` | 2 slices at a time |
 
 Every job goes to whichever worker is free; when both are, the attic. Outputs differ slightly
 between the machines (first-layer bed-mesh bounds, a fraction of a gram, last-digit coordinates);
@@ -19,7 +19,11 @@ slice on the other machine. The design is the slicer plan's §3.
 
 - `POST /slice` stores the request body under `/data/jobs/<id>/`, inserts the job and answers
   `202 {jobId}` before touching a worker. A request with no `file` part is refused with 400 as
-  the worker would.
+  the worker would. While `SLICER_MAX_WAITING` jobs are already waiting for a worker (uploads
+  still arriving count), a new one is refused at once with `503` and `Retry-After: 30`; a body
+  over `SLICER_MAX_UPLOAD_MB` is refused with `413` and thrown away as it arrives. Both answer
+  `{"message": …}`, which the gateway shows as `slice failed (HTTP 503): slicer busy: …`.
+  A finished job's upload is deleted at once; its result is kept for the TTL.
 - `WS /slice/{id}/events` replays the job's events from the start, then live: the dispatcher's
   `{"stage":"queued"}`, the worker's `running` events verbatim, and exactly one terminal event.
   No event names a worker or mentions a retry; after a failover the `running` events start again
@@ -41,8 +45,8 @@ slice on the other machine. The design is the slicer plan's §3.
 - `GET /health`: `{ok, orcaVersion, workers:[…]}`. `ok` = at least one worker up. `orcaVersion`
   is the version every up worker reports, else `null`. Today's worker image reports none, so it
   is `null` and the gateway's #336 tripwire says "undetermined", as before the dispatcher.
-- `GET /workers`: the operator view: the ladder, each worker's health, reason, in-flight count,
-  cooldown and slice times, and the last 50 attempts (`worker, attempt, queuedMs, sliceMs,
+- `GET /workers`: the operator view: the ladder, the number of jobs waiting and the limits,
+  each worker's health, reason, in-flight count, cooldown and slice times, and the last 50 attempts (`worker, attempt, queuedMs, sliceMs,
   bytesIn, bytesOut, outcome`).
 
 ## Choosing a worker, and failing over
@@ -97,6 +101,8 @@ survivable; still avoid one.
 | `SLICER_WORKER_<NAME>_CAPACITY` | unbounded | Concurrent slices; `0` = unbounded |
 | `SLICER_EXPECTED_ORCA_VERSION` | unset | A worker reporting another version is not used |
 | `SLICER_JOB_BUDGET_S` | `170` | Waiting and failover budget (under the gateway's 180 s) |
+| `SLICER_MAX_WAITING` | `10` | Jobs waiting for a worker before new ones get `503`; `0` = no limit |
+| `SLICER_MAX_UPLOAD_MB` | `100` | Largest accepted request body (`413` over it); `0` = no limit |
 | `SLICER_ATTEMPT_CEILING_S` | `600` | A running attempt past this is given up (HauntBot's own limit) |
 | `SLICER_HEALTH_INTERVAL_S` | `10` | Health poll interval |
 | `SLICER_HEALTH_TIMEOUT_S` | `3` | Health poll timeout |

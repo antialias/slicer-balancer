@@ -106,6 +106,11 @@ export class Dispatcher {
     return id;
   }
 
+  /** Jobs not on a worker: new ones, and re-runs after a lost worker. */
+  waitingCount(): number {
+    return this.queue.length;
+  }
+
   /** DELETE /slice/{id}: gone for the caller at once. A job on a worker is followed to the
    * worker's own terminal (no DELETE there: Orca would keep running, orphaned) and dropped then. */
   cancel(id: string): void {
@@ -351,6 +356,7 @@ export class Dispatcher {
           finishedAt: this.now(),
         });
         this.store.appendEvent(id, terminal);
+        this.store.dropRequest(id);
         this.logTerminal(job, "done", dl.data.length);
       });
     } catch (e) {
@@ -468,6 +474,7 @@ export class Dispatcher {
       finishedAt: this.now(),
     });
     this.store.appendEvent(job.id, ev);
+    this.store.dropRequest(job.id);
     const diag = (ev.diagnostic ?? {}) as Record<string, unknown>;
     this.logTerminal(job, `failed(${String(diag.component ?? "?")})`, 0);
   }

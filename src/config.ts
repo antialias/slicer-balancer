@@ -17,6 +17,11 @@ export interface Config {
   /** When set, a worker that REPORTS a different orcaVersion is not up. Absent report ≠ mismatch. */
   expectedOrcaVersion: string | null;
   jobBudgetMs: number;
+  /** POST /slice is refused with 503 while this many jobs are waiting for a worker (uploads still
+   * arriving count, so a flood cannot get past it); 0 = no limit. */
+  maxWaiting: number;
+  /** POST /slice bodies over this are refused with 413 (read and thrown away, never held); 0 = no limit. */
+  maxUploadBytes: number;
   /** A running attempt past this is given up (DELETE on the worker, slot freed, job failed).
    * The budget above never cuts a running slice; this only bounds one that never ends. */
   attemptCeilingMs: number;
@@ -71,6 +76,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     workers: parseWorkers(env),
     expectedOrcaVersion: env.SLICER_EXPECTED_ORCA_VERSION || null,
     jobBudgetMs: num(env, "SLICER_JOB_BUDGET_S", 170) * 1000,
+    maxWaiting: Math.floor(num(env, "SLICER_MAX_WAITING", 10)),
+    maxUploadBytes: Math.floor(num(env, "SLICER_MAX_UPLOAD_MB", 100) * 1024 * 1024),
     attemptCeilingMs: num(env, "SLICER_ATTEMPT_CEILING_S", 600) * 1000,
     profileBudgetMs: 8_000,
     healthIntervalMs: num(env, "SLICER_HEALTH_INTERVAL_S", 10) * 1000,

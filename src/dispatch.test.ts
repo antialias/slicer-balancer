@@ -44,6 +44,8 @@ function config(attic: FakeWorker, nas: FakeWorker, over: Partial<Config> = {}, 
     ],
     expectedOrcaVersion: "2.4.1",
     jobBudgetMs: 10_000,
+    maxWaiting: 10,
+    maxUploadBytes: 100 * 1024 * 1024,
     attemptCeilingMs: 60_000,
     profileBudgetMs: 1_000,
     healthIntervalMs: 50,
@@ -680,5 +682,73 @@ describe("review fixes", () => {
     gate.resolve();
     await events(second.base, id);
     expect(second.app.store.minSliceMs("attic")).toBeGreaterThanOrEqual(300);
+  });
+});
+
+describe("limits", () => {
+  it("refuses a new job at once with 503 while the waiting line is full, and takes one again once it drains", async () => {
+    const { attic, nas } = await fakes();
+    attic.health = null;
+    nas.health = null;
+    const { base, app } = await start(config(attic, nas, { maxWaiting: 2 }));
+    const a = await submit(base);
+    const b = await submit(base);
+    const { body, type } = multipart();
+    const refused = await fetch(`${base}/slice`, { method: "POST", body: new Uint8Array(body), headers: { "content-type": type } });
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).toBe("30");
+    expect(((await refused.json()) as { message: string }).message).toMatch(/slicer busy: 2 jobs already waiting.*limit 2/);
+    const view = (await (await fetch(`${base}/workers`)).json()) as { waiting: number; limits: { maxWaiting: number } };
+    expect(view.waiting).toBe(2);
+    expect(view.limits.maxWaiting).toBe(2);
+    nas.health = { ok: true };
+    await app.pool.pollAll();
+    await Promise.all([events(base, a), events(base, b)]);
+    const c = await submit(base);
+    expect(terminals(await events(base, c))[0].stage).toBe("done");
+  });
+
+  it("refuses an upload over the size limit with 413, declared or streamed, and keeps nothing of it", async () => {
+    const { attic, nas } = await fakes();
+    const { base, app } = await start(config(attic, nas, { maxUploadBytes: 1_000 }));
+    const big = Buffer.concat([multipart().body, Buffer.alloc(2_000, 0x41)]);
+    const type = multipart().type;
+    const declared = await fetch(`${base}/slice`, { method: "POST", body: new Uint8Array(big), headers: { "content-type": type } });
+    expect(declared.status).toBe(413);
+    expect(((await declared.json()) as { message: string }).message).toBe("model upload is over the slicer's 1000 byte limit");
+    const chunks = [big.subarray(0, 600), big.subarray(600)];
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctl) {
+        const c = chunks.shift();
+        if (c) ctl.enqueue(new Uint8Array(c));
+        else ctl.close();
+      },
+    });
+    const streamed = await fetch(`${base}/slice`, {
+      method: "POST",
+      body: stream,
+      headers: { "content-type": type },
+      duplex: "half",
+    } as RequestInit);
+    expect(streamed.status).toBe(413);
+    expect(attic.posts + nas.posts).toBe(0);
+    expect(app.store.nonTerminalJobs()).toHaveLength(0);
+    expect(fs.readdirSync(path.join(app.store.jobDir("x"), ".."))).toEqual([]);
+    // The refused uploads gave their places in the line back.
+    const id = await submit(base);
+    expect(terminals(await events(base, id))[0].stage).toBe("done");
+  });
+
+  it("drops a finished job's upload and keeps its result until the TTL", async () => {
+    const { attic, nas } = await fakes();
+    attic.plans.push({ ending: { kind: "failed", error: "slicer failed (exit 155): wipe tower", diagnostic: { component: "slicer" } } });
+    const { base, app } = await start(config(attic, nas));
+    const failed = await submit(base);
+    await events(base, failed);
+    const done = await submit(base);
+    await events(base, done);
+    expect((await result(base, done)).body).toBe("sliced-by-attic");
+    for (const id of [failed, done]) expect(fs.existsSync(app.store.requestPath(id))).toBe(false);
+    expect(fs.existsSync(app.store.resultPath(done))).toBe(true);
   });
 });

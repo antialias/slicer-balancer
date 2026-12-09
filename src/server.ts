@@ -18,14 +18,23 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(data);
 }
 
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
+/** The whole body, or null once it passes `limit` bytes (0 = none). An oversized body is still read
+ * to its end and thrown away, so the caller gets to read the refusal instead of a broken pipe. */
+function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
+    let chunks: Buffer[] | null = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (limit > 0 && size > limit) chunks = null;
+      else chunks?.push(c);
+    });
+    req.on("end", () => resolve(chunks ? Buffer.concat(chunks) : null));
     req.on("error", reject);
   });
 }
+
+const MB = 1024 * 1024;
 
 /** The worker answers 400 "Model file is required" when there is no `file` upload; answer the same
  * BEFORE the 202, so a malformed request still fails at submit as it does today. */
@@ -42,6 +51,21 @@ export interface DispatchServer {
 }
 
 export function createServer(config: Config, store: Store, pool: Pool, dispatcher: Dispatcher): DispatchServer {
+  /** Uploads still arriving: they hold a place in the waiting line, so a flood can't get past it. */
+  let receiving = 0;
+  const lineFull = () => config.maxWaiting > 0 && dispatcher.waitingCount() + receiving >= config.maxWaiting;
+  // Node reads and discards an unread body after an early answer, so these reach the caller.
+  const tooBig = (res: http.ServerResponse) =>
+    json(res, 413, {
+      message: `model upload is over the slicer's ${config.maxUploadBytes >= MB ? `${Math.round(config.maxUploadBytes / MB)} MB` : `${config.maxUploadBytes} byte`} limit`,
+    });
+  const busy = (res: http.ServerResponse) => {
+    res.setHeader("retry-after", "30");
+    json(res, 503, {
+      message: `slicer busy: ${dispatcher.waitingCount()} jobs already waiting for a slicer (limit ${config.maxWaiting}); try again shortly`,
+    });
+  };
+
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       if (!res.headersSent) json(res, 500, { message: `dispatcher error: ${(e as Error).message}` });
@@ -56,7 +80,17 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
 
     if (parts[0] === "slice") {
       if (parts.length === 1 && method === "POST") {
-        const body = await readBody(req);
+        const declared = Number(req.headers["content-length"]);
+        if (config.maxUploadBytes > 0 && declared > config.maxUploadBytes) return tooBig(res);
+        if (lineFull()) return busy(res);
+        receiving++;
+        let body: Buffer | null;
+        try {
+          body = await readBody(req, config.maxUploadBytes);
+        } finally {
+          receiving--;
+        }
+        if (!body) return tooBig(res);
         const ct = req.headers["content-type"] ?? "";
         if (!hasModelFile(body, ct)) return json(res, 400, { message: "Model file is required for slicing" });
         return json(res, 202, { jobId: dispatcher.submit(body, ct) });
@@ -117,6 +151,13 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
     if (parts[0] === "workers" && parts.length === 1 && method === "GET") {
       return json(res, 200, {
         ladder: pool.workers.map((w) => w.cfg.name),
+        waiting: dispatcher.waitingCount(),
+        limits: {
+          maxWaiting: config.maxWaiting || null,
+          maxUploadBytes: config.maxUploadBytes || null,
+          jobBudgetS: config.jobBudgetMs / 1000,
+          cooldownS: config.cooldownMs / 1000,
+        },
         workers: pool.workers.map((w) => ({
           name: w.cfg.name,
           url: w.cfg.url,

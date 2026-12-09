@@ -235,6 +235,11 @@ export class Store {
     this.db.prepare(`UPDATE jobs SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
   }
 
+  /** A finished job's upload is no longer needed (only its result is served until the TTL). */
+  dropRequest(id: string): void {
+    fs.rmSync(this.requestPath(id), { force: true });
+  }
+
   deleteJob(id: string): void {
     this.db.prepare("DELETE FROM jobs WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM events WHERE job_id = ?").run(id);
