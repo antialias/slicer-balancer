@@ -1,11 +1,12 @@
 #!/bin/sh
 # Deploy git.dev.abaci.one/antialias/slicer-balancer:<short sha> to the NAS (/volume1/docker/slicer-balancer/).
-# Run by .woodpecker/deploy.yml's deploy-nas step, in alpine, after the image is pushed.
+# Run by .woodpecker/deploy.yml's deploy-nas step, in alpine, from the repo root, after the image
+# is pushed.
 # Env: NAS_SSH_KEY (the slicer-balancer-ci@woodpecker deploy key), GITEA_TOKEN (packages read for
 # the NAS's docker login; repository read for asking the forge where main is), CI_COMMIT_SHA.
-# Ships the compose file (keeping the last one as docker-compose.yml.prev), flips .env.image
-# atomically, then copies scripts/nas-up.sh there and runs it (it finishes even if this step is
-# cancelled). Never writes the NAS's .env.
+# Ships deploy/house/docker-compose.yml (keeping the last one as docker-compose.yml.prev), flips
+# .env.image atomically, then copies deploy/house/nas-up.sh there and runs it (it finishes even if
+# this step is cancelled). Never writes the NAS's .env.
 set -eu
 
 NAS=antialias@192.168.86.51
@@ -29,9 +30,9 @@ if [ "$MAIN" != "$CI_COMMIT_SHA" ]; then
 fi
 
 printf '%s\n' "$GITEA_TOKEN" | nas '/usr/local/bin/docker login git.dev.abaci.one -u antialias --password-stdin'
-nas "mkdir -p $DIR/data && cd $DIR && { cp -f docker-compose.yml docker-compose.yml.prev 2>/dev/null || true; } && cat > docker-compose.yml" < docker-compose.yml
+nas "mkdir -p $DIR/data && cd $DIR && { cp -f docker-compose.yml docker-compose.yml.prev 2>/dev/null || true; } && cat > docker-compose.yml" < deploy/house/docker-compose.yml
 printf 'IMAGE_TAG=%s\n' "$SHORT_SHA" | nas "cd $DIR && cat > .env.image.tmp && mv -f .env.image.tmp .env.image"
 # Replaced by rename, never rewritten in place: a run still going reads its own file as it goes.
-nas "cat > $DIR/nas-up.sh.tmp && mv -f $DIR/nas-up.sh.tmp $DIR/nas-up.sh" < scripts/nas-up.sh
+nas "cat > $DIR/nas-up.sh.tmp && mv -f $DIR/nas-up.sh.tmp $DIR/nas-up.sh" < deploy/house/nas-up.sh
 nas -n "sh $DIR/nas-up.sh $IMAGE"
 echo "deployed slicer-balancer:$SHORT_SHA"

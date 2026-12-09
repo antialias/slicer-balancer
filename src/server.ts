@@ -1,6 +1,6 @@
 /**
- * HTTP + WS surface: the worker's caller-facing contract (THH's docker/orca-slicer-api/server/app.py),
- * unchanged, plus GET /workers and the status page (GET /, /page/*). Callers keep http://orca-slicer:3000.
+ * HTTP + WS surface: the worker API (docs/worker-api.md), so callers talk to the balancer exactly as
+ * they would to one worker, plus GET /workers and the status page (GET /, /page/*).
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -12,7 +12,8 @@ import type { Store } from "./store";
 
 const PROFILE_CATEGORIES = new Set(["printers", "presets", "filaments"]);
 
-/** The status page (page/): three fixed files read once at start, served by name only. */
+/** The status page (page/): three fixed files read once at start, served by name only. index.html
+ * carries one placeholder, {{subtitle}}, filled from SLICER_PAGE_SUBTITLE. */
 const PAGE_DIR = new URL("../page/", import.meta.url);
 const PAGE_FILES: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
@@ -26,6 +27,9 @@ const PAGE_HEADERS = {
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 const DAY_MS = 24 * 3600 * 1000;
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
   const data = JSON.stringify(body);
@@ -75,14 +79,19 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
       message: `model upload is over the slicer's ${config.maxUploadBytes >= MB ? `${Math.round(config.maxUploadBytes / MB)} MB` : `${config.maxUploadBytes} byte`} limit`,
     });
   const busy = (res: http.ServerResponse) => {
-    res.setHeader("retry-after", "30");
+    res.setHeader("retry-after", String(config.busyRetryAfterS));
     json(res, 503, {
       message: `slicer busy: ${dispatcher.waitingCount()} jobs already waiting for a slicer (limit ${config.maxWaiting}); try again shortly`,
     });
   };
 
   const page = new Map(
-    Object.entries(PAGE_FILES).map(([route, f]) => [route, { type: f.type, body: fs.readFileSync(new URL(f.file, PAGE_DIR)) }]),
+    Object.entries(PAGE_FILES).map(([route, f]) => {
+      let body = fs.readFileSync(new URL(f.file, PAGE_DIR));
+      if (f.file === "index.html")
+        body = Buffer.from(body.toString("utf8").replace("{{subtitle}}", escapeHtml(config.pageSubtitle)));
+      return [route, { type: f.type, body }];
+    }),
   );
 
   const server = http.createServer((req, res) => {
@@ -215,7 +224,8 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
 
     if (parts[0] === "profiles" && (parts.length === 2 || parts.length === 3)) {
       if (method !== "GET") {
-        // A write to one worker would desynchronise the two libraries; profiles change through the repo.
+        // A write reaches one worker and the libraries drift apart: keep each worker's profiles
+        // in step yourself, outside the balancer.
         res.setHeader("allow", "GET");
         return json(res, 405, { message: "profile writes are not accepted by the slicer dispatcher" });
       }
@@ -228,10 +238,10 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
   }
 
   /** GET /profiles/... from the up workers in ladder order, then the others (the next one on a
-   * transport error). The whole relay stays inside config.profileBudgetMs, under the gateway's 10 s:
-   * a switched-off attic can hang a connect rather than refuse it, so no try gets all of it. The up
-   * workers share the budget less a reserve kept for the down ones (a down mark can be one missed
-   * poll), so at night, with the attic off, the NAS gets most of the time rather than half of it. */
+   * transport error). The whole relay stays inside config.profileBudgetMs, under the callers' own
+   * timeout: a switched-off machine can hang a connect rather than refuse it, so no try gets all of
+   * it. The up workers share the budget less a reserve kept for the down ones (a down mark can be
+   * one missed poll), so with one worker off the others get most of the time rather than a share. */
   async function relayProfile(pathname: string, res: http.ServerResponse): Promise<void> {
     const up = pool.upWorkers();
     const down = pool.workers.filter((w) => !up.includes(w));

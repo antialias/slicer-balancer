@@ -1,5 +1,6 @@
-# slicer-balancer on the NAS: /volume1/docker/slicer-balancer, deployed by .woodpecker/deploy.yml
-# (scripts/deploy-nas.sh ships this file, flips .env.image and runs scripts/nas-up.sh there).
+# slicer-balancer on the house NAS: /volume1/docker/slicer-balancer, deployed by .woodpecker/deploy.yml
+# (deploy/house/deploy-nas.sh ships this file, flips .env.image and runs nas-up.sh there).
+# What it is and how to run it: deploy/house/README.md.
 #
 # Callers slice at http://orca-slicer:3000 on webgateway: THH's gateway (ORCA_SLICER_URL) and
 # HauntBot's bambu-printer skill. That name is this service's alias. Not Traefik-routed, no port
@@ -39,8 +40,12 @@ services:
       - SLICER_EXPECTED_ORCA_VERSION=2.4.1
       # Under the gateway's 180 s; bounds waiting for a worker and whether a failover can still finish.
       - SLICER_JOB_BUDGET_S=170
+      # The whole profile relay, under the gateway's 10 s profile fetch.
+      - SLICER_PROFILE_BUDGET_S=8
       # A RUNNING slice is never cut by the budget; only past this ceiling (HauntBot's own 600 s).
       - SLICER_ATTEMPT_CEILING_S=600
+      # The status page's line under its title: the address callers slice at.
+      - SLICER_PAGE_SUBTITLE=slicer-balancer · orca-slicer:3000
     volumes:
       - /volume1/docker/slicer-balancer/data:/data
     healthcheck:

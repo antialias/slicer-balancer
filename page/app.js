@@ -3,7 +3,7 @@
 
 const POLL_MS = 5000;
 const DAY_MS = 24 * 3600 * 1000;
-// Each slicer's colour, in ladder order (the attic amber, the NAS teal, then any others).
+// Each slicer's colour, in ladder order (amber, teal, then the others).
 const ACCENTS = ["#f08a00", "#08746c", "#6a4fc8", "#b5376b", "#3b6fb6"];
 
 let doc = null; // the last /workers answer

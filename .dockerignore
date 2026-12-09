@@ -3,7 +3,7 @@ dist
 *.log
 .git
 .woodpecker
-scripts
-docker-compose.yml
+deploy
+docs
 src/testing
 src/**/*.test.ts

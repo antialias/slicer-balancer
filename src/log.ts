@@ -1,6 +1,6 @@
 /** One line per fact: `<msg> key=value …` on stdout (docker logs). Quiet under tests unless
- * SLICER_DISPATCH_LOG is set, so vitest output stays readable. */
-const quiet = process.env.VITEST !== undefined && !process.env.SLICER_DISPATCH_LOG;
+ * SLICER_TEST_LOG is set, so vitest output stays readable. */
+const quiet = process.env.VITEST !== undefined && !process.env.SLICER_TEST_LOG;
 
 export function formatLog(msg: string, fields: Record<string, unknown> = {}): string {
   const parts = Object.entries(fields)

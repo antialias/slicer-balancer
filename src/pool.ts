@@ -3,7 +3,8 @@
  *
  * up        = the last /health poll answered {ok:true} (within the poll timeout), and — only when the
  *             worker reports an orcaVersion and SLICER_EXPECTED_ORCA_VERSION is set — they agree.
- *             An absent version is not a disqualifier (today's image reports none).
+ *             An absent version is not a disqualifier. An up worker goes down only after
+ *             SLICER_HEALTH_FAILURES failed polls in a row; a version mismatch takes it out at once.
  * accepting = up && inFlight < capacity && now >= cooldownUntil.
  */
 import type { Config, WorkerConfig } from "./config";
@@ -18,8 +19,8 @@ export interface WorkerState {
   inFlight: number;
   cooldownUntil: number;
   lastPollAt: number | null;
-  /** Consecutive failed polls; an up worker goes down at the second (one slow answer from a busy
-   * NAS is not an outage — a failed submit already cools a worker down). */
+  /** Consecutive failed polls; an up worker goes down at config.healthFailures (default 2: one slow
+   * answer from a busy machine is not an outage — a failed submit already cools a worker down). */
   failures: number;
 }
 
@@ -94,10 +95,10 @@ export class Pool {
     if (up) w.failures = 0;
     else if (!mismatch) {
       w.failures += 1;
-      // The first failure of an up worker keeps it up (noted in its reason); the second takes it out.
-      if (w.up && w.failures < 2) {
+      // An up worker stays up (noted in its reason) until healthFailures polls in a row have failed.
+      if (w.up && w.failures < this.config.healthFailures) {
         up = true;
-        reason = `1 failed poll: ${reason}`;
+        reason = `${w.failures} failed poll${w.failures === 1 ? "" : "s"}: ${reason}`;
       }
     }
     if (up !== w.up || reason !== w.reason) {

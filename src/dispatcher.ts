@@ -7,10 +7,10 @@
  * exactly one terminal event. Nothing on the stream names a worker or says "retrying"; after a
  * failover the running events simply restart from "starting slicer".
  *
- * A worker's slot is held for as long as its Orca may still be running. The worker's DELETE
- * (THH's docker/orca-slicer-api/server/app.py) cancels its asyncio task and drops the job record but never
- * kills the Orca subprocess, so a DELETE mid-slice would only orphan a running Orca and lose the
- * record that tells us when it ends. So a caller's cancel answers the caller at once and keeps
+ * A worker's slot is held for as long as its Orca may still be running. A worker's DELETE drops
+ * the job record but need not stop the Orca process (docs/worker-api.md; the worker this was built
+ * against does not), so a DELETE mid-slice would only orphan a running Orca and lose the record
+ * that tells us when it ends. So a caller's cancel answers the caller at once and keeps
  * following the worker's job to its own terminal (result discarded) before freeing the slot; DELETE
  * is sent only once Orca has ended, or at the attempt ceiling (a job that never ends).
  */

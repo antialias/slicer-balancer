@@ -50,6 +50,9 @@ function config(attic: FakeWorker, nas: FakeWorker, over: Partial<Config> = {}, 
     profileBudgetMs: 1_000,
     healthIntervalMs: 50,
     healthTimeoutMs: 300,
+    healthFailures: 2,
+    busyRetryAfterS: 30,
+    pageSubtitle: "slicer-balancer",
     cooldownMs: 2_000,
     jobTtlMs: 900_000,
     defaultSliceEstimateMs: 500,
@@ -613,6 +616,25 @@ describe("review fixes", () => {
     expect(a.up).toBe(true);
   });
 
+  it("takes a worker down after SLICER_HEALTH_FAILURES failed polls in a row", async () => {
+    const { attic, nas } = await fakes();
+    const { app } = await start(config(attic, nas, { healthFailures: 3 }));
+    const a = app.pool.get("attic")!;
+    attic.health = null;
+    await app.pool.pollAll();
+    await app.pool.pollAll();
+    expect(a.up).toBe(true);
+    expect(a.reason).toMatch(/^2 failed polls/);
+    await app.pool.pollAll();
+    expect(a.up).toBe(false);
+
+    const { attic: b1, nas: b2 } = await fakes();
+    const { app: eager } = await start(config(b1, b2, { healthFailures: 1 }));
+    b1.health = null;
+    await eager.pool.pollAll();
+    expect(eager.pool.get("attic")!.up).toBe(false);
+  });
+
   it("fix 3: profile relay moves past a hanging up worker to a down one, inside the budget", async () => {
     const { attic, nas } = await fakes();
     attic.hangProfiles = true; // up by health, but its profile answer never comes
@@ -690,13 +712,13 @@ describe("limits", () => {
     const { attic, nas } = await fakes();
     attic.health = null;
     nas.health = null;
-    const { base, app } = await start(config(attic, nas, { maxWaiting: 2 }));
+    const { base, app } = await start(config(attic, nas, { maxWaiting: 2, busyRetryAfterS: 7 }));
     const a = await submit(base);
     const b = await submit(base);
     const { body, type } = multipart();
     const refused = await fetch(`${base}/slice`, { method: "POST", body: new Uint8Array(body), headers: { "content-type": type } });
     expect(refused.status).toBe(503);
-    expect(refused.headers.get("retry-after")).toBe("30");
+    expect(refused.headers.get("retry-after")).toBe("7");
     expect(((await refused.json()) as { message: string }).message).toMatch(/slicer busy: 2 jobs already waiting.*limit 2/);
     const view = (await (await fetch(`${base}/workers`)).json()) as { waiting: number; limits: { maxWaiting: number } };
     expect(view.waiting).toBe(2);
@@ -768,6 +790,14 @@ describe("status page", () => {
     expect((await fetch(`${base}/`, { method: "POST" })).status).toBe(404);
   });
 
+  it("puts SLICER_PAGE_SUBTITLE under the page's title, escaped", async () => {
+    const { attic, nas } = await fakes();
+    const { base } = await start(config(attic, nas, { pageSubtitle: 'slicer-balancer · slicer:3000 <b>"x"</b>' }));
+    const html = await (await fetch(`${base}/`)).text();
+    expect(html).toContain('<p class="sub">slicer-balancer · slicer:3000 &lt;b&gt;&quot;x&quot;&lt;/b&gt;</p>');
+    expect(html).not.toContain("{{subtitle}}");
+  });
+
   it("/workers carries what the page draws: labels, settings, what is slicing and waiting, the last day", async () => {
     const { attic, nas } = await fakes();
     const gate = deferred();
@@ -806,6 +836,28 @@ describe("status page", () => {
     const after = (await (await fetch(`${base}/workers`)).json()) as View;
     expect(after.jobs).toEqual([]);
     expect(after.lastDay).toHaveLength(3);
+  });
+
+  it("reads the tunable settings from the environment, with their defaults", () => {
+    const workers = { SLICER_WORKERS: "a", SLICER_WORKER_A_URL: "http://a:3000" };
+    const d = loadConfig(workers);
+    expect([d.profileBudgetMs, d.submitTimeoutMs, d.resultTimeoutMs, d.healthFailures, d.busyRetryAfterS, d.pageSubtitle]).toEqual([
+      8_000, 30_000, 120_000, 2, 30, "slicer-balancer",
+    ]);
+    const c = loadConfig({
+      ...workers,
+      SLICER_PROFILE_BUDGET_S: "4.5",
+      SLICER_SUBMIT_TIMEOUT_S: "90",
+      SLICER_RESULT_TIMEOUT_S: "300",
+      SLICER_HEALTH_FAILURES: "1",
+      SLICER_BUSY_RETRY_AFTER_S: "5",
+      SLICER_PAGE_SUBTITLE: " Shop slicers ",
+    });
+    expect([c.profileBudgetMs, c.submitTimeoutMs, c.resultTimeoutMs, c.healthFailures, c.busyRetryAfterS, c.pageSubtitle]).toEqual([
+      4_500, 90_000, 300_000, 1, 5, "Shop slicers",
+    ]);
+    for (const key of ["SLICER_PROFILE_BUDGET_S", "SLICER_SUBMIT_TIMEOUT_S", "SLICER_RESULT_TIMEOUT_S", "SLICER_HEALTH_FAILURES"])
+      expect(() => loadConfig({ ...workers, [key]: "0" })).toThrow(`${key} must be greater than 0`);
   });
 
   it("reads each worker's label from the environment, defaulting to its name", () => {

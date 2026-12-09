@@ -1,7 +1,7 @@
 # slicer-balancer: test, build the image, run it on the NAS. Every push to main.
 #   test                  npm ci, tsc --noEmit, vitest (in-process fake workers, offline)
 #   build-and-push-image  git.dev.abaci.one/antialias/slicer-balancer:<short sha>; never :latest
-#   deploy-nas            scripts/deploy-nas.sh: compose file, .env.image flip, scripts/nas-up.sh
+#   deploy-nas            deploy/house/deploy-nas.sh: compose file, .env.image flip, nas-up.sh
 #
 # Secrets (push): gitea_token (user antialias: package read/write, repository read), nas_ssh_key
 # (the dedicated slicer-balancer-ci@woodpecker key). The repo is trusted for volumes and security,
@@ -50,4 +50,4 @@ steps:
       GITEA_TOKEN:
         from_secret: gitea_token
     commands:
-      - sh scripts/deploy-nas.sh
+      - sh deploy/house/deploy-nas.sh

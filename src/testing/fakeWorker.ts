@@ -1,8 +1,8 @@
 /**
- * An in-process fake of one orca-slicer-api worker (THH's docker/orca-slicer-api/server/app.py's wire
- * contract): POST /slice, WS /slice/{id}/events (replay + live), GET /slice/{id}, /result, DELETE,
- * /health, /profiles. Scriptable per submitted job: delay, progress details, done / slicer failure /
- * infrastructure death, drop the WS mid-slice, or die / restart the whole worker.
+ * An in-process fake of one worker that speaks docs/worker-api.md: POST /slice,
+ * WS /slice/{id}/events (replay + live), GET /slice/{id}, /result, DELETE, /health, /profiles.
+ * Scriptable per submitted job: delay, progress details, done / slicer failure / infrastructure
+ * death, drop the WS mid-slice, or die / restart the whole worker.
  */
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -57,7 +57,7 @@ export class FakeWorker {
   postDelayMs = 0;
   /** Accept profile requests and never answer (a PC switched off mid-connect). */
   hangProfiles = false;
-  /** Delay before answering a profile GET (a busy NAS). */
+  /** Delay before answering a profile GET (a busy machine). */
   profileDelayMs = 0;
   wsConnects = 0;
   private rawSockets = new Set<import("node:net").Socket>();
