@@ -3,6 +3,8 @@
 export interface WorkerConfig {
   /** Ladder name, e.g. "attic". Used in logs and GET /workers only — never on a caller's stream. */
   name: string;
+  /** What the status page calls it, e.g. "Attic PC" (SLICER_WORKER_<NAME>_LABEL; default the name). */
+  label: string;
   /** Base URL of an orca-slicer-api worker, e.g. http://192.168.86.46:3100. */
   url: string;
   /** Max concurrent slices the dispatcher sends it; Infinity = unbounded. */
@@ -50,8 +52,8 @@ function num(env: NodeJS.ProcessEnv, key: string, dflt: number): number {
   return v;
 }
 
-/** Parse the worker ladder: SLICER_WORKERS=attic,nas plus SLICER_WORKER_<NAME>_URL and
- * optional SLICER_WORKER_<NAME>_CAPACITY (unset or 0 = unbounded). */
+/** Parse the worker ladder: SLICER_WORKERS=attic,nas plus SLICER_WORKER_<NAME>_URL, optional
+ * SLICER_WORKER_<NAME>_CAPACITY (unset or 0 = unbounded) and SLICER_WORKER_<NAME>_LABEL. */
 export function parseWorkers(env: NodeJS.ProcessEnv): WorkerConfig[] {
   const names = (env.SLICER_WORKERS ?? "")
     .split(",")
@@ -65,7 +67,8 @@ export function parseWorkers(env: NodeJS.ProcessEnv): WorkerConfig[] {
     const url = env[`SLICER_WORKER_${key}_URL`];
     if (!url) throw new Error(`SLICER_WORKER_${key}_URL is required`);
     const cap = num(env, `SLICER_WORKER_${key}_CAPACITY`, 0);
-    return { name, url: url.replace(/\/+$/, ""), capacity: cap === 0 ? Infinity : Math.floor(cap) };
+    const label = env[`SLICER_WORKER_${key}_LABEL`]?.trim() || name;
+    return { name, label, url: url.replace(/\/+$/, ""), capacity: cap === 0 ? Infinity : Math.floor(cap) };
   });
 }
 

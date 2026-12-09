@@ -121,6 +121,18 @@ is followed on that worker (events already relayed are skipped), a job the worke
 the other within the budget, and a job that never reached a worker is queued again. A deploy
 mid-slice is survivable; still avoid one. The `slices` table keeps the last 1000 attempts.
 
+## The status page
+
+**https://slicers.haunt.house**, behind the house Google sign-in: the slicers in their order (up or
+down, how full, fastest and last slice, when last checked), what is slicing and waiting now, a day
+of slice times per slicer, the last five slices and the settings. It reads `GET /workers` every 5 s
+and changes nothing. Traefik routes only `GET`/`HEAD` of `/`, `/workers` and `/page/*` there
+(labels in `docker-compose.yml`); slicing stays on the LAN name `orca-slicer:3000`.
+
+The page is three files in `page/` (no build), served by the balancer itself. Its design is
+`docs/design/status-page.png`, the concept chosen on 2026-12-09 (brief beside it); keep the page to
+it. Each slicer's name on the page is `SLICER_WORKER_<NAME>_LABEL`.
+
 ## Running it
 
 - **On the NAS:** `/volume1/docker/slicer-balancer/` (compose project `slicer-balancer`, container
@@ -131,13 +143,13 @@ mid-slice is survivable; still avoid one. The `slices` table keeps the last 1000
 - **Logs:** `docker logs slicer-balancer`. One line per finished job (`slice done job=… worker=…
   attempt=… queued_ms=… slice_ms=… in_bytes=… out_bytes=… outcome=…`) and one per re-run
   (`failover job=… from=… to=… cause=…`).
-- **See its state:** `GET /workers` from a container on `webgateway`, e.g.
+- **See its state:** the status page (above), or `GET /workers` from a container on `webgateway`, e.g.
   `docker exec slicer-balancer node -e "fetch('http://127.0.0.1:3000/workers').then(r=>r.text()).then(console.log)"`.
 - **Route around the attic without a deploy:** put `SLICER_WORKERS=nas` in the NAS's `.env`, then
   `docker compose --env-file .env --env-file .env.image up -d` in the project directory. Remove the
   line and run it again to bring the attic back.
 - **Add or remove a slicer:** add its name to `SLICER_WORKERS` (in order) with
-  `SLICER_WORKER_<NAME>_URL` and `SLICER_WORKER_<NAME>_CAPACITY` in `docker-compose.yml`, and push.
+  `SLICER_WORKER_<NAME>_URL`, `_CAPACITY` and `_LABEL` in `docker-compose.yml`, and push.
   A new worker must run THH's slicer image by the same digest and the same profile library.
 - **Roll back:** revert the commit and push; or on the NAS, restore `docker-compose.yml.prev` (each
   deploy keeps the last one) and `up -d` as above.
@@ -149,6 +161,7 @@ mid-slice is survivable; still avoid one. The `slices` table keeps the last 1000
 | `SLICER_WORKERS` | — (required) | The order: `attic,nas` |
 | `SLICER_WORKER_<NAME>_URL` | — (required) | Each worker's base URL |
 | `SLICER_WORKER_<NAME>_CAPACITY` | unbounded | Slices at once; `0` = unbounded |
+| `SLICER_WORKER_<NAME>_LABEL` | the name | What the status page calls it |
 | `SLICER_EXPECTED_ORCA_VERSION` | unset | A worker reporting another version is not used |
 | `SLICER_JOB_BUDGET_S` | `170` | Waiting and re-run budget (under the gateway's 180 s) |
 | `SLICER_MAX_WAITING` | `10` | Jobs waiting before new ones get `503`; `0` = no limit |
@@ -171,6 +184,10 @@ npm ci
 npm run typecheck   # tsc --noEmit
 npm test            # vitest: in-process fake workers, offline
 ```
+
+To look at the page, run the balancer against two fake workers (the tests' `FakeWorker`) and open
+`http://127.0.0.1:<port>/`; check it against `docs/design/status-page.png` at 1920×1280 and on a
+phone width.
 
 The fake worker (`src/testing/fakeWorker.ts`) implements the worker's API and can be scripted:
 delay, drop the stream, die, restart, a slicer failure, an infrastructure death, a version. Like the

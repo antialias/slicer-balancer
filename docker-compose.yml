@@ -24,9 +24,11 @@ services:
       # flightsim-slicer-door).
       - SLICER_WORKER_ATTIC_URL=${SLICER_WORKER_ATTIC_URL:-http://192.168.86.46:3100}
       - SLICER_WORKER_ATTIC_CAPACITY=1
+      - SLICER_WORKER_ATTIC_LABEL=Attic PC
       # The NAS's worker: THH's orca-slicer-nas service (THH docker-compose.yml).
       - SLICER_WORKER_NAS_URL=http://orca-slicer-nas:3000
       - SLICER_WORKER_NAS_CAPACITY=2
+      - SLICER_WORKER_NAS_LABEL=NAS
       # Past this many jobs waiting for a worker a new one is refused at once (503); a body over the
       # size limit is refused with 413 (the largest model file on the NAS was ~20 MB on 2026-12-09).
       - SLICER_MAX_WAITING=10
@@ -51,6 +53,20 @@ services:
     labels:
       # Pinned to this deploy's tag and recreated by each deploy; Watchtower stays off it.
       - "com.centurylinklabs.watchtower.enable=false"
+      # The status page, https://slicers.haunt.house, behind the house Google sign-in. Read-only:
+      # only the page and GET /workers are routed; slicing stays on the LAN name orca-slicer:3000.
+      - "traefik.enable=true"
+      - "traefik.docker.network=webgateway"
+      - "traefik.http.routers.slicer-balancer.rule=Host(`slicers.haunt.house`) && Method(`GET`, `HEAD`) && (Path(`/`) || Path(`/workers`) || PathPrefix(`/page/`))"
+      - "traefik.http.routers.slicer-balancer.entryPoints=websecure"
+      - "traefik.http.routers.slicer-balancer.tls.certresolver=myresolver"
+      - "traefik.http.routers.slicer-balancer.middlewares=hsts,google-auth@docker"
+      - "traefik.http.routers.slicer-balancer.service=slicer-balancer"
+      - "traefik.http.routers.slicer-balancer-http.rule=Host(`slicers.haunt.house`)"
+      - "traefik.http.routers.slicer-balancer-http.entryPoints=web"
+      - "traefik.http.routers.slicer-balancer-http.middlewares=redirect-https"
+      - "traefik.http.routers.slicer-balancer-http.service=slicer-balancer"
+      - "traefik.http.services.slicer-balancer.loadbalancer.server.port=3000"
     networks:
       webgateway:
         aliases:

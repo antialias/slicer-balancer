@@ -329,6 +329,16 @@ export class Store {
     return rows.map((r) => ({ ...r }));
   }
 
+  /** Slices that ended at or after `since` (epoch ms), newest first: the status page's last day. */
+  slicesSince(since: number, limit = 1000): SliceRow[] {
+    const rows = this.db
+      .prepare(
+        "SELECT at, job, worker, attempt, queued_ms AS queuedMs, slice_ms AS sliceMs, bytes_in AS bytesIn, bytes_out AS bytesOut, outcome FROM slices WHERE at >= ? ORDER BY rowid DESC LIMIT ?",
+      )
+      .all(since, limit) as unknown as SliceRow[];
+    return rows.map((r) => ({ ...r }));
+  }
+
   /** Shortest successful slice seen on a worker (ms), or null if it has none. */
   minSliceMs(worker: string): number | null {
     const r = this.db

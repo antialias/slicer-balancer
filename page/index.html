@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slicers</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/page/style.css">
+<script src="/page/app.js" defer></script>
+</head>
+<body>
+<main class="page">
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect x="12" y="5" width="24" height="18" rx="2.5" />
+        <rect x="4" y="13" width="24" height="18" rx="2.5" />
+        <path d="M6 36h22" />
+      </svg>
+      <div>
+        <h1>Slicers</h1>
+        <p class="sub">slicer-balancer · orca-slicer:3000</p>
+      </div>
+    </div>
+    <div class="live">
+      <span id="live" class="live-state"><span class="dot"></span><span id="live-text">Connecting</span></span>
+      <a href="/workers" class="raw">Raw JSON</a>
+    </div>
+  </header>
+
+  <section class="now" aria-label="Now">
+    <p class="counts">
+      <span>Running <b id="running" class="n-running">0</b></span>
+      <span>Waiting <b id="waiting" class="n-waiting">0</b><span id="waiting-of"></span></span>
+    </p>
+    <ul id="jobs" class="jobs"></ul>
+  </section>
+
+  <section id="slicers" class="slicers" aria-label="Slicers"></section>
+
+  <section class="box chart-box" aria-label="Slice times over the last day">
+    <div id="chart" class="chart"></div>
+  </section>
+
+  <section class="box table-box" aria-label="Recent slices">
+    <table class="slices">
+      <thead><tr><th>Time</th><th>Slicer</th><th>Waited</th><th>Sliced in</th><th>In</th><th>Out</th><th>Result</th></tr></thead>
+      <tbody id="slices"></tbody>
+    </table>
+  </section>
+
+  <section class="settings" aria-labelledby="settings-h">
+    <h2 id="settings-h">Settings</h2>
+    <dl id="settings"></dl>
+    <p class="foot">Change these in the slicer-balancer repo.</p>
+  </section>
+</main>
+</body>
+</html>

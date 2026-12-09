@@ -20,6 +20,7 @@ ENV NODE_OPTIONS=--disable-warning=ExperimentalWarning
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY package.json tsconfig.json ./
 COPY src ./src
+COPY page ./page
 # Internal only (webgateway): callers use http://orca-slicer:3000, never Traefik.
 EXPOSE 3000
 CMD ["node_modules/.bin/tsx", "src/index.ts"]

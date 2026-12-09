@@ -9,7 +9,7 @@ import path from "node:path";
 import WebSocket from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp, type App } from "./app";
-import type { Config } from "./config";
+import { loadConfig, type Config } from "./config";
 import { isInfraDeath } from "./dispatcher";
 import { hasModelFile } from "./server";
 import { FakeWorker } from "./testing/fakeWorker";
@@ -39,8 +39,8 @@ function config(attic: FakeWorker, nas: FakeWorker, over: Partial<Config> = {}, 
     port: 0,
     dataDir,
     workers: [
-      { name: "attic", url: attic.url, capacity: 1 },
-      { name: "nas", url: nas.url, capacity: Infinity },
+      { name: "attic", label: "Attic PC", url: attic.url, capacity: 1 },
+      { name: "nas", label: "NAS", url: nas.url, capacity: Infinity },
     ],
     expectedOrcaVersion: "2.4.1",
     jobBudgetMs: 10_000,
@@ -750,5 +750,74 @@ describe("limits", () => {
     expect((await result(base, done)).body).toBe("sliced-by-attic");
     for (const id of [failed, done]) expect(fs.existsSync(app.store.requestPath(id))).toBe(false);
     expect(fs.existsSync(app.store.resultPath(done))).toBe(true);
+  });
+});
+
+describe("status page", () => {
+  it("serves the page's three files with a strict policy, by name only, and nothing else there", async () => {
+    const { attic, nas } = await fakes();
+    const { base } = await start(config(attic, nas));
+    const html = await fetch(`${base}/`);
+    expect(html.status).toBe(200);
+    expect(html.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(html.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(await html.text()).toContain('<script src="/page/app.js" defer></script>');
+    for (const f of ["style.css", "app.js"]) expect((await fetch(`${base}/page/${f}`)).status).toBe(200);
+    for (const bad of ["/page/../src/server.ts", "/page/index.html", "/page/", "/index.html"])
+      expect((await fetch(`${base}${bad}`)).status).toBe(404);
+    expect((await fetch(`${base}/`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("/workers carries what the page draws: labels, settings, what is slicing and waiting, the last day", async () => {
+    const { attic, nas } = await fakes();
+    const gate = deferred();
+    attic.plans.push({ gate: gate.promise });
+    nas.health = { ok: false };
+    const { base, app } = await start(config(attic, nas, { healthIntervalMs: 60_000 }));
+    // One slice from two days ago and one from an hour ago: only the second is in the last day.
+    for (const at of [Date.now() - 48 * 3600_000, Date.now() - 3600_000])
+      app.store.recordSlice({ at, job: `old${at}`, worker: "nas", attempt: 1, queuedMs: 100, sliceMs: 41_600, bytesIn: 6e6, bytesOut: 9e6, outcome: "done" });
+    const a = await submit(base);
+    await until(() => attic.posts === 1);
+    const b = await submit(base); // the attic is full and the NAS down: b waits
+    type View = {
+      at: string;
+      limits: Record<string, number>;
+      workers: { name: string; label: string }[];
+      jobs: { id: string; state: string; worker: string | null; since: string }[];
+      slices: unknown[];
+      lastDay: { worker: string; sliceMs: number; outcome: string }[];
+    };
+    const view = (await (await fetch(`${base}/workers`)).json()) as View;
+    expect(Math.abs(Date.parse(view.at) - Date.now())).toBeLessThan(5_000);
+    expect(view.workers.map((w) => w.label)).toEqual(["Attic PC", "NAS"]);
+    expect(view.limits).toMatchObject({ healthIntervalS: 60, attemptCeilingS: 60, maxWaiting: 10, cooldownS: 2 });
+    expect(view.jobs.map((j) => [j.id, j.state, j.worker])).toEqual([
+      [a, "slicing", "attic"],
+      [b, "waiting", null],
+    ]);
+    expect(view.jobs.every((j) => Number.isFinite(Date.parse(j.since)))).toBe(true);
+    expect(view.slices).toHaveLength(2);
+    expect(view.lastDay).toEqual([{ at: expect.any(String), worker: "nas", sliceMs: 41_600, outcome: "done" }]);
+    nas.health = { ok: true };
+    await app.pool.pollAll();
+    gate.resolve();
+    await Promise.all([events(base, a), events(base, b)]);
+    const after = (await (await fetch(`${base}/workers`)).json()) as View;
+    expect(after.jobs).toEqual([]);
+    expect(after.lastDay).toHaveLength(3);
+  });
+
+  it("reads each worker's label from the environment, defaulting to its name", () => {
+    const cfg = loadConfig({
+      SLICER_WORKERS: "attic,nas",
+      SLICER_WORKER_ATTIC_URL: "http://192.168.86.46:3100/",
+      SLICER_WORKER_ATTIC_LABEL: "Attic PC",
+      SLICER_WORKER_NAS_URL: "http://orca-slicer-nas:3000",
+    });
+    expect(cfg.workers.map((w) => [w.name, w.label, w.url])).toEqual([
+      ["attic", "Attic PC", "http://192.168.86.46:3100"],
+      ["nas", "nas", "http://orca-slicer-nas:3000"],
+    ]);
   });
 });

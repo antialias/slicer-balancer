@@ -63,6 +63,15 @@ class Failover extends Error {
   }
 }
 
+export interface CurrentJob {
+  id: string;
+  state: "slicing" | "waiting";
+  worker: string | null;
+  /** Epoch ms: when its current attempt started (slicing) or when it arrived (waiting). */
+  since: number;
+  attempt: number;
+}
+
 export class Dispatcher {
   private queue: Waiting[] = [];
   private active = new Map<string, Active>();
@@ -109,6 +118,23 @@ export class Dispatcher {
   /** Jobs not on a worker: new ones, and re-runs after a lost worker. */
   waitingCount(): number {
     return this.queue.length;
+  }
+
+  /** What is slicing now (on which worker, since when) and what waits (since it arrived), oldest
+   * first: GET /workers, for the status page. */
+  currentJobs(): CurrentJob[] {
+    const out: CurrentJob[] = [];
+    for (const id of this.active.keys()) {
+      const job = this.store.getJob(id);
+      if (!job) continue;
+      out.push({ id, state: "slicing", worker: job.worker, since: job.attemptStartedAt ?? job.createdAt, attempt: job.attempt });
+    }
+    for (const q of this.queue) {
+      const job = this.store.getJob(q.id);
+      if (!job) continue;
+      out.push({ id: q.id, state: "waiting", worker: null, since: job.createdAt, attempt: job.attempt });
+    }
+    return out;
   }
 
   /** DELETE /slice/{id}: gone for the caller at once. A job on a worker is followed to the

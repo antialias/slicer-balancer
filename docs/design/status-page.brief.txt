@@ -1,0 +1,18 @@
+Use case: ui-mockup
+Asset type: desktop web page, 1536x1024, the complete page in one view (no cropping)
+Primary request: A read-only status page for a home "slicer load balancer": a small service that receives 3D-print slicing jobs and sends each to whichever of two slicer computers is free (first the attic PC, then the NAS). The owner opens it to see, at a glance, which slicers are up, what is running or waiting now, how long recent slices took on each machine, and the settings. Nothing on the page is editable; no buttons except a small "Raw JSON" text link in the header.
+
+Layout, top to bottom (exactly these sections, nothing else):
+1. Quiet header: product name "Slicers" with a tiny mark, subtitle "slicer-balancer · orca-slicer:3000", and on the right a small live dot with "Live · updated 2 s ago" and a text link "Raw JSON".
+2. Now strip (one band, not a card): "Running 1" and "Waiting 0 of 10", then a short list of current jobs, one row: "job 7c2e91 · Attic PC · slicing · 0:12".
+3. The two slicers side by side, in order, each a panel with a large order number:
+   - "1  Attic PC" — status "Up", load "Busy · 1 of 1", "Fastest 13.8 s · Last 14.2 s", "Health checked 4 s ago", "Orca 2.4.1", address "192.168.86.46:3100" in small monospace. A thin capacity bar, full.
+   - "2  NAS" — status "Up", load "Free · 0 of 2", "Fastest 41.6 s · Last 44.5 s", "Health checked 6 s ago", "Orca 2.4.1", address "orca-slicer-nas:3000". Capacity bar with two empty segments.
+   Each slicer has its own accent colour used consistently on the page (Attic PC warm amber, NAS teal).
+4. Recent slices: a wide, low scatter/strip chart of slice time (seconds, y axis 0-60 s) over the last day (x axis times), dots coloured by machine, with a small legend "Attic PC" / "NAS". Below it a compact table with columns "Time", "Slicer", "Waited", "Sliced in", "In", "Out", "Result" and 5 rows, e.g. "21:52 · Attic PC · 0.1 s · 13.8 s · 6.1 MB · 9.8 MB · Done"; one NAS row "Done"; one row "Failed · slicer error" in a muted red; one row "Re-run on NAS".
+5. Settings, a quiet two-column definition list titled "Settings": "Order  Attic PC → NAS", "At once  Attic PC 1 · NAS 2", "Waiting line  10 jobs", "Largest upload  100 MB", "Wait budget  170 s", "Cooldown after a failure  60 s", "Health check  every 10 s", "Give up a running slice after  600 s", and a small footnote "Change these in the slicer-balancer repo."
+
+Typography: a clean grotesque sans for UI text, tabular monospace numerals for times and sizes; clear hierarchy, generous spacing, low density.
+Constraints: exactly the sections and labels above, spelled exactly; no invented metrics, no extra nav, no sidebars, no avatars, no charts other than the one described, no marketing copy, no gradients behind text. Practical to build in plain HTML/CSS.
+
+Style/medium: calm, editorial operator page on an off-white background, ink-black text, hairline grey dividers, panels with very subtle borders and no heavy shadows; the two machine accents are the only saturated colours.

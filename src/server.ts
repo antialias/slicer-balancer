@@ -1,6 +1,6 @@
 /**
  * HTTP + WS surface: the worker's caller-facing contract (THH's docker/orca-slicer-api/server/app.py),
- * unchanged, plus GET /workers. Callers keep http://orca-slicer:3000.
+ * unchanged, plus GET /workers and the status page (GET /, /page/*). Callers keep http://orca-slicer:3000.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -11,6 +11,21 @@ import type { Pool } from "./pool";
 import type { Store } from "./store";
 
 const PROFILE_CATEGORIES = new Set(["printers", "presets", "filaments"]);
+
+/** The status page (page/): three fixed files read once at start, served by name only. */
+const PAGE_DIR = new URL("../page/", import.meta.url);
+const PAGE_FILES: Record<string, { file: string; type: string }> = {
+  "/": { file: "index.html", type: "text/html; charset=utf-8" },
+  "/page/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
+  "/page/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
+};
+const PAGE_HEADERS = {
+  "cache-control": "no-cache",
+  "x-content-type-options": "nosniff",
+  "content-security-policy":
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+};
+const DAY_MS = 24 * 3600 * 1000;
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
   const data = JSON.stringify(body);
@@ -65,6 +80,10 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
       message: `slicer busy: ${dispatcher.waitingCount()} jobs already waiting for a slicer (limit ${config.maxWaiting}); try again shortly`,
     });
   };
+
+  const page = new Map(
+    Object.entries(PAGE_FILES).map(([route, f]) => [route, { type: f.type, body: fs.readFileSync(new URL(f.file, PAGE_DIR)) }]),
+  );
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
@@ -148,8 +167,18 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
       });
     }
 
+    const asset = method === "GET" || method === "HEAD" ? page.get(url.pathname) : undefined;
+    if (asset) {
+      res.writeHead(200, { "content-type": asset.type, "content-length": asset.body.length, ...PAGE_HEADERS });
+      res.end(method === "HEAD" ? undefined : asset.body);
+      return;
+    }
+
     if (parts[0] === "workers" && parts.length === 1 && method === "GET") {
+      const now = Date.now();
+      const iso = (t: number) => new Date(t).toISOString();
       return json(res, 200, {
+        at: iso(now),
         ladder: pool.workers.map((w) => w.cfg.name),
         waiting: dispatcher.waitingCount(),
         limits: {
@@ -157,9 +186,13 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
           maxUploadBytes: config.maxUploadBytes || null,
           jobBudgetS: config.jobBudgetMs / 1000,
           cooldownS: config.cooldownMs / 1000,
+          healthIntervalS: config.healthIntervalMs / 1000,
+          attemptCeilingS: config.attemptCeilingMs / 1000,
         },
+        jobs: dispatcher.currentJobs().map((j) => ({ ...j, since: iso(j.since) })),
         workers: pool.workers.map((w) => ({
           name: w.cfg.name,
+          label: w.cfg.label,
           url: w.cfg.url,
           capacity: Number.isFinite(w.cfg.capacity) ? w.cfg.capacity : null,
           up: w.up,
@@ -172,7 +205,11 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
           minSliceMs: store.minSliceMs(w.cfg.name),
           lastSliceMs: store.lastSliceMs(w.cfg.name),
         })),
-        slices: store.recentSlices(50).map((s) => ({ ...s, at: new Date(s.at).toISOString() })),
+        slices: store.recentSlices(50).map((s) => ({ ...s, at: iso(s.at) })),
+        // The status page's chart: every slice of the last day, as little as it needs.
+        lastDay: store
+          .slicesSince(now - DAY_MS)
+          .map((s) => ({ at: iso(s.at), worker: s.worker, sliceMs: s.sliceMs, outcome: s.outcome })),
       });
     }
 
