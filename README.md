@@ -27,10 +27,17 @@ slice on the other machine. The design is the slicer plan's §3.
 - `GET /slice/{id}` is the status snapshot (`status, stage, report, error, diagnostic`).
 - `GET /slice/{id}/result` is served from the dispatcher's own copy, downloaded from the worker
   before `done` is emitted. `409` before done, `404` for an unknown job.
-- `DELETE /slice/{id}` cancels on the worker and drops the job here. Jobs also expire 15 min after
-  they end.
-- `GET /profiles/{category}[/{name}]` is relayed to the first up worker (the libraries are
-  identical by construction). Profile writes are `405`: one would desynchronise the libraries.
+- `DELETE /slice/{id}` removes the job for the caller at once (`204`, then `404`). It is **not**
+  passed to the worker while the slice runs: the worker's DELETE drops its record but never kills
+  the Orca subprocess, so Orca would run on, orphaned, with nothing left to say when it ends.
+  Instead the dispatcher keeps following the worker's job to its own end, discards the result,
+  and only then frees that worker's slot (and the worker's record). Jobs also expire 15 min after
+  they end; an unfinished row older than ceiling + budget + TTL, or a body directory with no row,
+  is swept too.
+- `GET /profiles/{category}[/{name}]` is relayed to the up workers in ladder order, then the
+  others (the libraries are identical by construction), the whole relay inside 8 s — under the
+  gateway's 10 s profile timeout, since a switched-off attic can hang a connect. Profile writes
+  are `405`: one would desynchronise the libraries.
 - `GET /health`: `{ok, orcaVersion, workers:[…]}`. `ok` = at least one worker up. `orcaVersion`
   is the version every up worker reports, else `null`. Today's worker image reports none, so it
   is `null` and the gateway's #336 tripwire says "undetermined", as before the dispatcher.
@@ -40,9 +47,11 @@ slice on the other machine. The design is the slicer plan's §3.
 
 ## Choosing a worker, and failing over
 
-- Each worker's `/health` is polled every 10 s (3 s timeout). **Up** = it answered `ok:true`; a
-  worker that reports an `orcaVersion` different from `SLICER_EXPECTED_ORCA_VERSION` is not up
-  (logged). A worker that reports no version is up.
+- Each worker's `/health` is polled every 10 s (3 s timeout). **Up** = it answered `ok:true`; an
+  up worker goes down only at the second failed poll in a row (one slow answer from a loaded NAS
+  is not an outage; a failed submit already cools a worker down). A worker that reports an
+  `orcaVersion` different from `SLICER_EXPECTED_ORCA_VERSION` is out at once (logged); one that
+  reports no version is up.
 - **Accepting** = up, under its capacity, and not cooling down. A transport failure (unreachable,
   5xx, a stream that cannot be held) cools a worker down for 60 s.
 - A job goes to the first accepting worker in ladder order. If none is, it waits in FIFO order;
@@ -53,12 +62,19 @@ slice on the other machine. The design is the slicer plan's §3.
   slice died of infrastructure (`exitCode` 137, -9 or 143, or `Killed` / `out of memory`). Each
   worker is tried at most once per job, and a re-run starts only if the time used so far plus
   that worker's shortest recorded slice (20 s if none) fits in the budget; otherwise the job
-  fails at once.
+  fails at once. It also fails at once when every untried worker is down; it waits only for one
+  that is up but busy (or not yet polled, just after a boot). Slice times are measured from the
+  attempt's persisted start, so an attempt picked up again after a restart records its whole
+  length.
+- On a lost stream or worker the slot is freed although that Orca may still be running there
+  (nothing can see when it ends); the 60 s cooldown keeps new work off the worker meanwhile.
 - **Never re-run** a slicer's own failure (exit 155, RC 156/139, a non-zero Orca `return_code`):
   it is relayed verbatim, so the gateway's `classify_slice_failure` keeps working. A 4xx from a
   worker's submit is the request's fault and is not re-run either.
-- A slice that is running is never cut off by the dispatcher: the gateway gives up at its own
-  180 s, and HauntBot waits longer.
+- The budget never cuts off a running slice: the gateway gives up at its own 180 s, and HauntBot
+  waits up to 600 s. Only `SLICER_ATTEMPT_CEILING_S` (600 s) does: past it the attempt is given up
+  for good — DELETE on the worker (best effort; its Orca may live on), a dispatch failure for a
+  caller still waiting, the slot freed, and one loud `ATTEMPT CEILING` log line naming the worker.
 
 Logs: one line per finished job (`slice done job=… worker=… attempt=… queued_ms=… slice_ms=…
 in_bytes=… out_bytes=… outcome=…`) and one per failover (`failover job=… from=… to=… cause=…`).
@@ -81,6 +97,7 @@ survivable; still avoid one.
 | `SLICER_WORKER_<NAME>_CAPACITY` | unbounded | Concurrent slices; `0` = unbounded |
 | `SLICER_EXPECTED_ORCA_VERSION` | unset | A worker reporting another version is not used |
 | `SLICER_JOB_BUDGET_S` | `170` | Waiting and failover budget (under the gateway's 180 s) |
+| `SLICER_ATTEMPT_CEILING_S` | `600` | A running attempt past this is given up (HauntBot's own limit) |
 | `SLICER_HEALTH_INTERVAL_S` | `10` | Health poll interval |
 | `SLICER_HEALTH_TIMEOUT_S` | `3` | Health poll timeout |
 | `SLICER_COOLDOWN_S` | `60` | No new work after a transport failure |
@@ -108,5 +125,6 @@ npm test            # vitest: in-process fake workers, offline
 ```
 
 The fake worker (`src/testing/fakeWorker.ts`) implements the worker's contract and is scriptable
-(delay, drop the stream, die, restart, a slicer failure, an infrastructure death, a version).
+(delay, drop the stream, die, restart, a slicer failure, an infrastructure death, a version). Like
+the real worker, its DELETE drops the record while the "slice" keeps occupying the machine.
 Node 22.13 or newer (unflagged `node:sqlite`); the image pins 22.17.

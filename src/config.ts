@@ -17,6 +17,11 @@ export interface Config {
   /** When set, a worker that REPORTS a different orcaVersion is not up. Absent report ≠ mismatch. */
   expectedOrcaVersion: string | null;
   jobBudgetMs: number;
+  /** A running attempt past this is given up (DELETE on the worker, slot freed, job failed).
+   * The budget above never cuts a running slice; this only bounds one that never ends. */
+  attemptCeilingMs: number;
+  /** Whole profile relay, all workers tried: under the gateway's 10 s profile fetch. */
+  profileBudgetMs: number;
   healthIntervalMs: number;
   healthTimeoutMs: number;
   cooldownMs: number;
@@ -66,6 +71,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     workers: parseWorkers(env),
     expectedOrcaVersion: env.SLICER_EXPECTED_ORCA_VERSION || null,
     jobBudgetMs: num(env, "SLICER_JOB_BUDGET_S", 170) * 1000,
+    attemptCeilingMs: num(env, "SLICER_ATTEMPT_CEILING_S", 600) * 1000,
+    profileBudgetMs: 8_000,
     healthIntervalMs: num(env, "SLICER_HEALTH_INTERVAL_S", 10) * 1000,
     healthTimeoutMs: num(env, "SLICER_HEALTH_TIMEOUT_S", 3) * 1000,
     cooldownMs: num(env, "SLICER_COOLDOWN_S", 60) * 1000,

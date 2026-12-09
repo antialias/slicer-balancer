@@ -35,7 +35,13 @@ export function hasModelFile(body: Buffer, contentType: string): boolean {
   return /content-disposition:[^\r\n]*\bname="file"/i.test(head);
 }
 
-export function createServer(config: Config, store: Store, pool: Pool, dispatcher: Dispatcher): http.Server {
+export interface DispatchServer {
+  server: http.Server;
+  /** Cut every caller's event socket (shutdown: server.close() never ends an upgraded socket). */
+  terminateClients(): void;
+}
+
+export function createServer(config: Config, store: Store, pool: Pool, dispatcher: Dispatcher): DispatchServer {
   const server = http.createServer((req, res) => {
     handle(req, res).catch((e) => {
       if (!res.headersSent) json(res, 500, { message: `dispatcher error: ${(e as Error).message}` });
@@ -58,7 +64,7 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
       const id = parts[1];
       if (parts.length === 2 && method === "GET") {
         dispatcher.reap();
-        const job = store.getJob(id);
+        const job = store.visibleJob(id);
         if (!job) return json(res, 404, { message: "unknown job" });
         return json(res, 200, {
           status: job.status,
@@ -76,7 +82,7 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
       }
       if (parts.length === 3 && parts[2] === "result" && method === "GET") {
         dispatcher.reap();
-        const job = store.getJob(id);
+        const job = store.visibleJob(id);
         if (!job) return json(res, 404, { message: "unknown job" });
         if (job.status !== "done") return json(res, 409, { message: `job is ${job.status}, not done` });
         const p = store.resultPath(id);
@@ -143,11 +149,21 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
     json(res, 404, { detail: "Not Found" });
   }
 
-  /** GET /profiles/... from the first up worker in ladder order (the next one on a transport error). */
+  /** GET /profiles/... from the up workers in ladder order, then the others (the next one on a
+   * transport error). The whole relay stays inside config.profileBudgetMs, under the gateway's 10 s:
+   * a switched-off attic can hang a connect rather than refuse it, so each try gets a share of what
+   * is left, never all of it. */
   async function relayProfile(pathname: string, res: http.ServerResponse): Promise<void> {
-    for (const w of pool.upWorkers()) {
+    const up = pool.upWorkers();
+    const order = [...up, ...pool.workers.filter((w) => !up.includes(w))];
+    const deadline = Date.now() + config.profileBudgetMs;
+    for (let i = 0; i < order.length; i++) {
+      const w = order[i];
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const share = Math.max(Math.min(500, remaining), Math.floor(remaining / (order.length - i)));
       try {
-        const r = await fetch(`${w.cfg.url}${pathname}`, { signal: AbortSignal.timeout(10_000) });
+        const r = await fetch(`${w.cfg.url}${pathname}`, { signal: AbortSignal.timeout(share) });
         const body = Buffer.from(await r.arrayBuffer());
         res.writeHead(r.status, {
           "content-type": r.headers.get("content-type") ?? "application/json",
@@ -159,7 +175,7 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
         continue;
       }
     }
-    json(res, 503, { message: "no slicer worker is up" });
+    json(res, 503, { message: "no slicer worker answered" });
   }
 
   // ---- WS /slice/{id}/events: the dispatcher's own events, replayed from the start, then live.
@@ -174,7 +190,7 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
   });
 
   function streamEvents(ws: WebSocket, id: string): void {
-    if (!store.getJob(id)) {
+    if (!store.visibleJob(id)) {
       ws.send(JSON.stringify({ stage: "failed", error: "unknown job", report: null }));
       ws.close();
       return;
@@ -202,5 +218,10 @@ export function createServer(config: Config, store: Store, pool: Pool, dispatche
   }
 
   server.on("close", () => wss.close());
-  return server;
+  return {
+    server,
+    terminateClients() {
+      for (const c of wss.clients) c.terminate();
+    },
+  };
 }

@@ -51,6 +51,12 @@ export class FakeWorker {
   /** Answer POST /slice with this status instead of accepting (e.g. 503, 400). */
   refuseWith: number | null = null;
   posts = 0;
+  /** Slices whose "Orca" is still running, record or not. */
+  orcaRunning = 0;
+  /** Delay before answering POST /slice (the job exists from the start, as an upload in flight). */
+  postDelayMs = 0;
+  /** Accept profile requests and never answer (a PC switched off mid-connect). */
+  hangProfiles = false;
   wsConnects = 0;
   private rawSockets = new Set<import("node:net").Socket>();
   /** A silent loss (Wi-Fi gone, no RST): open sockets stop reading, new connections are dropped. */
@@ -84,6 +90,7 @@ export class FakeWorker {
 
   /** A worker restart: same port, no jobs. */
   async restart(): Promise<void> {
+    for (const j of this.jobs.values()) j.cancelled = true;
     await this.kill();
     this.jobs.clear();
     this.server = this.makeServer();
@@ -98,7 +105,10 @@ export class FakeWorker {
   }
 
   forget(): void {
-    for (const j of this.jobs.values()) for (const s of j.sockets) s.terminate();
+    for (const j of this.jobs.values()) {
+      j.cancelled = true; // a restart does kill Orca
+      for (const s of j.sockets) s.terminate();
+    }
     this.jobs.clear();
   }
 
@@ -111,13 +121,25 @@ export class FakeWorker {
     for (const s of job.sockets) s.send(JSON.stringify(ev));
   }
 
+  /** Like the real worker: DELETE drops the record and cancels the job's task, but its Orca
+   * subprocess runs on to its end, occupying the machine (orcaRunning) with nobody listening.
+   * Only a worker restart (forget/restart) really kills it. */
   private async run(job: FakeJob, plan: Plan): Promise<void> {
+    this.orcaRunning += 1;
+    try {
+      await this.runInner(job, plan);
+    } finally {
+      this.orcaRunning -= 1;
+    }
+  }
+
+  private async runInner(job: FakeJob, plan: Plan): Promise<void> {
     const step = plan.stepMs ?? 10;
     const wait = () => new Promise((r) => setTimeout(r, step));
     await wait();
     job.status = "running";
     for (const d of ["starting slicer", ...(plan.details ?? ["Generating walls", "Exporting G-code"])]) {
-      if (job.cancelled || !this.jobs.has(job.id)) return;
+      if (job.cancelled) return;
       this.emit(job, { stage: "running", detail: d });
       if (plan.dropWsAfter !== undefined && job.events.length === plan.dropWsAfter) {
         for (const s of job.sockets) s.terminate();
@@ -125,7 +147,7 @@ export class FakeWorker {
       await wait();
     }
     if (plan.gate) await plan.gate;
-    if (job.cancelled || !this.jobs.has(job.id)) return;
+    if (job.cancelled) return;
     const end = plan.ending ?? { kind: "done" };
     if (end.kind === "done") {
       job.status = "done";
@@ -204,6 +226,7 @@ export class FakeWorker {
       this.jobs.set(id, job);
       this.emit(job, { stage: "queued" });
       void this.run(job, this.plans.shift() ?? this.defaultPlan);
+      if (this.postDelayMs) return void setTimeout(() => this.send(res, 202, { jobId: id }), this.postDelayMs);
       return this.send(res, 202, { jobId: id });
     }
     if (m && req.method === "GET" && !m[2]) {
@@ -230,13 +253,14 @@ export class FakeWorker {
     if (m && req.method === "DELETE") {
       this.deletes.push(m[1]);
       const job = this.jobs.get(m[1]);
-      if (job) job.cancelled = true;
-      this.jobs.delete(m[1]);
+      this.jobs.delete(m[1]); // the record goes; the "Orca" in run() does not
+      if (job) for (const s of job.sockets) s.terminate();
       res.writeHead(204);
       return void res.end();
     }
     const p = /^\/profiles\/([^/]+)(?:\/([^/]+))?$/.exec(url);
     if (p) {
+      if (this.hangProfiles) return;
       if (req.method !== "GET") {
         this.profileWrites += 1;
         return this.send(res, 201, { name: "x" });

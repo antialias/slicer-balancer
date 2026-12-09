@@ -44,6 +44,8 @@ function config(attic: FakeWorker, nas: FakeWorker, over: Partial<Config> = {}, 
     ],
     expectedOrcaVersion: "2.4.1",
     jobBudgetMs: 10_000,
+    attemptCeilingMs: 60_000,
+    profileBudgetMs: 1_000,
     healthIntervalMs: 50,
     healthTimeoutMs: 300,
     cooldownMs: 2_000,
@@ -447,18 +449,15 @@ describe("caller contract", () => {
     expect((await result(base, id)).status).toBe(404);
   });
 
-  it("answers 409 for a result before done and cancels on the worker with DELETE", async () => {
+  it("answers 409 for a result before done", async () => {
     const { attic, nas } = await fakes();
     const gate = deferred();
     attic.plans.push({ gate: gate.promise });
-    const { base, app } = await start(config(attic, nas));
+    const { base } = await start(config(attic, nas));
     const id = await submit(base);
     await until(() => attic.jobCount() === 1);
     expect((await result(base, id)).status).toBe(409);
-    expect((await fetch(`${base}/slice/${id}`, { method: "DELETE" })).status).toBe(204);
-    await until(() => attic.deletes.length === 1);
-    expect(app.pool.get("attic")!.inFlight).toBe(0);
-    expect((await fetch(`${base}/slice/${id}`)).status).toBe(404);
+    gate.resolve();
   });
 
   it("answers an unknown job on the event stream as the worker does", async () => {
@@ -510,7 +509,164 @@ describe("caller contract", () => {
     attic.health = null;
     nas.health = null;
     await app.pool.pollAll();
+    await app.pool.pollAll(); // down at the second failed poll
     expect(await health()).toMatchObject({ ok: false, orcaVersion: null });
     expect(((await health()).workers as Ev[]).map((w) => w.name)).toEqual(["attic", "nas"]);
+  });
+});
+
+describe("review fixes", () => {
+  it("fix 1: a cancel answers the caller at once but holds the worker's slot until its Orca ends (no DELETE mid-slice)", async () => {
+    const { attic, nas } = await fakes();
+    const gate = deferred();
+    attic.plans.push({ gate: gate.promise });
+    const { base, app } = await start(config(attic, nas));
+    const id = await submit(base);
+    await until(() => app.store.getJob(id)?.workerJobId != null);
+    expect((await fetch(`${base}/slice/${id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await fetch(`${base}/slice/${id}`)).status).toBe(404);
+    expect(await events(base, id)).toEqual([{ stage: "failed", error: "unknown job", report: null }]);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(attic.deletes).toEqual([]);
+    expect(attic.orcaRunning).toBe(1);
+    expect(app.pool.get("attic")!.inFlight).toBe(1);
+    // Meanwhile the next job goes to the NAS: the attic is still busy.
+    const b = await submit(base);
+    await events(base, b);
+    expect((await result(base, b)).body).toBe("sliced-by-nas");
+    gate.resolve();
+    await until(() => app.pool.get("attic")!.inFlight === 0);
+    expect(attic.orcaRunning).toBe(0);
+    expect(app.store.getJob(id)).toBeNull();
+    expect(fs.existsSync(app.store.jobDir(id))).toBe(false);
+    const slices = (await (await fetch(`${base}/workers`)).json()).slices as Ev[];
+    expect(slices.find((s) => s.job === id)?.outcome).toBe("cancelled");
+  });
+
+  it("fix 1: a cancel during the submit follows the worker's job once its id arrives", async () => {
+    const { attic, nas } = await fakes();
+    const gate = deferred();
+    attic.plans.push({ gate: gate.promise });
+    attic.postDelayMs = 150;
+    const { base, app } = await start(config(attic, nas));
+    const id = await submit(base);
+    await until(() => attic.posts === 1);
+    expect((await fetch(`${base}/slice/${id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await fetch(`${base}/slice/${id}`)).status).toBe(404);
+    await until(() => app.store.getJob(id)?.workerJobId != null);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(attic.deletes).toEqual([]);
+    expect(app.pool.get("attic")!.inFlight).toBe(1);
+    gate.resolve();
+    await until(() => app.store.getJob(id) === null);
+    expect(app.pool.get("attic")!.inFlight).toBe(0);
+    expect(attic.orcaRunning).toBe(0);
+  });
+
+  it("fix 2: an attempt past the ceiling is given up: DELETE on the worker, dispatch failure, slot freed", async () => {
+    const { attic, nas } = await fakes();
+    attic.plans.push({ gate: new Promise(() => {}) }); // never ends
+    const { base, app } = await start(config(attic, nas, { attemptCeilingMs: 300 }));
+    const id = await submit(base);
+    const t = terminals(await events(base, id));
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ stage: "failed", diagnostic: { component: "dispatch" } });
+    expect(String(t[0].error)).toMatch(/ceiling/);
+    assertNoWorkerNames(t, attic, nas);
+    expect(attic.deletes).toEqual(["attic-1"]);
+    expect(app.pool.get("attic")!.inFlight).toBe(0);
+    expect(nas.posts).toBe(0);
+  });
+
+  it("fix 2: unfinished rows and bodies with no row are cleaned up eventually", async () => {
+    const { attic, nas } = await fakes();
+    const cfg = config(attic, nas);
+    const { app } = await start(cfg);
+    const old = Date.now() - (cfg.attemptCeilingMs + cfg.jobBudgetMs + cfg.jobTtlMs) - 1_000;
+    app.store.createJob("stale", Buffer.from("x"), "multipart/form-data", old);
+    app.store.createJob("fresh", Buffer.from("x"), "multipart/form-data", Date.now());
+    const orphan = app.store.jobDir("orphan");
+    fs.mkdirSync(orphan, { recursive: true });
+    fs.utimesSync(orphan, new Date(old), new Date(old));
+    app.dispatcher.reap();
+    expect(app.store.getJob("stale")).toBeNull();
+    expect(fs.existsSync(app.store.jobDir("stale"))).toBe(false);
+    expect(app.store.getJob("fresh")).not.toBeNull();
+    expect(fs.existsSync(orphan)).toBe(false);
+  });
+
+  it("fix 3: a worker goes down only at the second failed poll", async () => {
+    const { attic, nas } = await fakes();
+    const { app } = await start(config(attic, nas));
+    const a = app.pool.get("attic")!;
+    expect(a.up).toBe(true);
+    attic.health = null;
+    await app.pool.pollAll();
+    expect(a.up).toBe(true);
+    expect(a.reason).toMatch(/^1 failed poll/);
+    await app.pool.pollAll();
+    expect(a.up).toBe(false);
+    attic.health = { ok: true };
+    await app.pool.pollAll();
+    expect(a.up).toBe(true);
+  });
+
+  it("fix 3: profile relay moves past a hanging up worker to a down one, inside the budget", async () => {
+    const { attic, nas } = await fakes();
+    attic.hangProfiles = true; // up by health, but its profile answer never comes
+    nas.health = null; // down by health, yet answering
+    nas.profiles.set("filaments/pla-basic", { name: "pla-basic", from: "nas" });
+    const { base, app } = await start(config(attic, nas));
+    expect([app.pool.get("attic")!.up, app.pool.get("nas")!.up]).toEqual([true, false]);
+    const t0 = Date.now();
+    const r = await fetch(`${base}/profiles/filaments/pla-basic`);
+    expect(Date.now() - t0).toBeLessThan(1_300);
+    expect(await r.json()).toEqual({ name: "pla-basic", from: "nas" });
+  });
+
+  it("fix 4: close() resolves with a caller's event socket and a worker socket open", async () => {
+    const { attic, nas } = await fakes();
+    attic.plans.push({ gate: new Promise(() => {}) });
+    const { base, app } = await start(config(attic, nas));
+    const id = await submit(base);
+    const ws = new WebSocket(`${base.replace(/^http/, "ws")}/slice/${id}/events`);
+    ws.on("error", () => {});
+    await new Promise((r) => ws.once("message", r));
+    await until(() => (app.store.getJob(id)?.workerEventsSeen ?? 0) >= 2);
+    const closed = await Promise.race([
+      app.close().then(() => true),
+      new Promise((r) => setTimeout(() => r(false), 1_000)),
+    ]);
+    expect(closed).toBe(true);
+  });
+
+  it("fix 5: a retry fails at once when no untried worker is up", async () => {
+    const { attic, nas } = await fakes();
+    nas.health = null;
+    const infra = { component: "slicer", exitCode: 137, detail: "Killed" };
+    attic.plans.push({ ending: { kind: "failed", error: "slicer failed (exit 137)", diagnostic: infra } });
+    const { base } = await start(config(attic, nas)); // budget 10 s
+    const t0 = Date.now();
+    const id = await submit(base);
+    const evs = await events(base, id);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(terminals(evs)).toEqual([{ stage: "failed", error: "slicer failed (exit 137)", diagnostic: infra, report: { warnings: [] } }]);
+    expect(nas.posts).toBe(0);
+  });
+
+  it("fix 6: a re-attached attempt records its whole length, so the retry estimate is not too short", async () => {
+    const { attic, nas } = await fakes();
+    const gate = deferred();
+    attic.plans.push({ gate: gate.promise });
+    const dataDir = tmpDir();
+    const first = await start(config(attic, nas, {}, dataDir));
+    const id = await submit(first.base);
+    await until(() => first.app.store.getJob(id)?.workerJobId != null);
+    await new Promise((r) => setTimeout(r, 300));
+    await first.close();
+    const second = await start(config(attic, nas, {}, dataDir));
+    gate.resolve();
+    await events(second.base, id);
+    expect(second.app.store.minSliceMs("attic")).toBeGreaterThanOrEqual(300);
   });
 });

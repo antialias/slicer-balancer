@@ -20,8 +20,9 @@ export function buildApp(config: Config, opts: { pollHealth?: boolean } = {}): A
   const store = new Store(config.dataDir);
   const pool = new Pool(config);
   const dispatcher = new Dispatcher(store, pool, config);
-  const server = createServer(config, store, pool, dispatcher);
+  const { server, terminateClients } = createServer(config, store, pool, dispatcher);
   if (opts.pollHealth !== false) pool.start();
+  let closing: Promise<void> | null = null;
   dispatcher.start();
   return {
     config,
@@ -30,11 +31,16 @@ export function buildApp(config: Config, opts: { pollHealth?: boolean } = {}): A
     dispatcher,
     server,
     async close() {
-      pool.stop();
-      dispatcher.stop();
-      server.closeAllConnections();
-      await new Promise<void>((r) => server.close(() => r()));
-      store.close();
+      if (closing) return closing;
+      closing = (async () => {
+        pool.stop();
+        dispatcher.stop(); // aborts every attempt, closing the dispatcher's own worker sockets
+        terminateClients(); // callers' event sockets: server.close() would wait on them forever
+        server.closeAllConnections();
+        await new Promise<void>((r) => server.close(() => r()));
+        store.close();
+      })();
+      return closing;
     },
   };
 }

@@ -18,6 +18,9 @@ export interface WorkerState {
   inFlight: number;
   cooldownUntil: number;
   lastPollAt: number | null;
+  /** Consecutive failed polls; an up worker goes down at the second (one slow answer from a busy
+   * NAS is not an outage — a failed submit already cools a worker down). */
+  failures: number;
 }
 
 export class Pool {
@@ -38,6 +41,7 @@ export class Pool {
       inFlight: 0,
       cooldownUntil: 0,
       lastPollAt: null,
+      failures: 0,
     }));
   }
 
@@ -73,17 +77,28 @@ export class Pool {
   private async poll(w: WorkerState): Promise<void> {
     let up = false;
     let reason: string | null = null;
-    let version: string | null = null;
+    let version: string | null = w.orcaVersion;
+    let mismatch = false;
     try {
       const res = await fetch(`${w.cfg.url}/health`, { signal: AbortSignal.timeout(this.config.healthTimeoutMs) });
       const doc = (await res.json()) as { ok?: unknown; orcaVersion?: unknown };
       version = typeof doc.orcaVersion === "string" && doc.orcaVersion ? doc.orcaVersion : null;
       if (!res.ok || doc.ok !== true) reason = `health answered ${res.status} ok=${String(doc.ok)}`;
-      else if (version && this.config.expectedOrcaVersion && version !== this.config.expectedOrcaVersion)
+      else if (version && this.config.expectedOrcaVersion && version !== this.config.expectedOrcaVersion) {
         reason = `orcaVersion ${version} != expected ${this.config.expectedOrcaVersion}`;
-      else up = true;
+        mismatch = true; // a definite answer, not a blip: out at once
+      } else up = true;
     } catch (e) {
       reason = `health unreachable: ${(e as Error).message}`;
+    }
+    if (up) w.failures = 0;
+    else if (!mismatch) {
+      w.failures += 1;
+      // The first failure of an up worker keeps it up (noted in its reason); the second takes it out.
+      if (w.up && w.failures < 2) {
+        up = true;
+        reason = `1 failed poll: ${reason}`;
+      }
     }
     if (up !== w.up || reason !== w.reason) {
       log(up ? "worker up" : "worker down", { worker: w.cfg.name, reason: reason ?? undefined, orca: version ?? undefined });

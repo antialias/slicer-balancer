@@ -32,6 +32,11 @@ export interface JobRow {
   resultContentType: string | null;
   resultDisposition: string | null;
   bytesOut: number | null;
+  /** When the current attempt was handed to its worker (survives a restart: slice times are real). */
+  attemptStartedAt: number | null;
+  /** The caller cancelled (DELETE) while a worker still runs it: invisible to callers, kept until
+   * the worker's own terminal frees the slot. */
+  cancelledAt: number | null;
 }
 
 export interface SliceRow {
@@ -65,6 +70,8 @@ interface RawJob {
   result_content_type: string | null;
   result_disposition: string | null;
   bytes_out: number | null;
+  attempt_started_at: number | null;
+  cancelled_at: number | null;
 }
 
 const SCHEMA = `
@@ -86,7 +93,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   tried TEXT NOT NULL DEFAULT '[]',
   result_content_type TEXT,
   result_disposition TEXT,
-  bytes_out INTEGER
+  bytes_out INTEGER,
+  attempt_started_at INTEGER,
+  cancelled_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS events (
   job_id TEXT NOT NULL,
@@ -130,6 +139,8 @@ function toJob(r: RawJob): JobRow {
     resultContentType: r.result_content_type,
     resultDisposition: r.result_disposition,
     bytesOut: r.bytes_out,
+    attemptStartedAt: r.attempt_started_at,
+    cancelledAt: r.cancelled_at,
   };
 }
 
@@ -149,6 +160,8 @@ const COLS: Record<string, string> = {
   resultContentType: "result_content_type",
   resultDisposition: "result_disposition",
   bytesOut: "bytes_out",
+  attemptStartedAt: "attempt_started_at",
+  cancelledAt: "cancelled_at",
 };
 const JSON_COLS = new Set(["report", "diagnostic", "tried"]);
 
@@ -196,6 +209,12 @@ export class Store {
     return r ? toJob(r) : null;
   }
 
+  /** The job as callers see it: a cancelled one no longer exists for them. */
+  visibleJob(id: string): JobRow | null {
+    const j = this.getJob(id);
+    return j && j.cancelledAt == null ? j : null;
+  }
+
   nonTerminalJobs(): JobRow[] {
     const rows = this.db
       .prepare("SELECT * FROM jobs WHERE status IN ('queued','running') ORDER BY created_at")
@@ -221,6 +240,30 @@ export class Store {
     this.db.prepare("DELETE FROM events WHERE job_id = ?").run(id);
     fs.rmSync(this.jobDir(id), { recursive: true, force: true });
     this.listeners.delete(id);
+  }
+
+  /** Unfinished jobs created before `cutoff` (the safety net: normally every one ends long before). */
+  staleJobIds(cutoff: number): string[] {
+    const rows = this.db
+      .prepare("SELECT id FROM jobs WHERE finished_at IS NULL AND created_at < ?")
+      .all(cutoff) as unknown as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
+  /** Body directories with no job row (a crash between writing the body and the insert), older
+   * than `cutoff`. */
+  orphanDirs(cutoff: number): string[] {
+    const out: string[] = [];
+    for (const name of fs.readdirSync(this.jobsDir)) {
+      if (this.getJob(name)) continue;
+      const p = path.join(this.jobsDir, name);
+      try {
+        if (fs.statSync(p).mtimeMs < cutoff) out.push(p);
+      } catch {
+        /* raced away */
+      }
+    }
+    return out;
   }
 
   /** Terminal jobs finished more than ttlMs ago. */
