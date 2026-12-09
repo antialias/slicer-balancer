@@ -1,0 +1,206 @@
+/**
+ * HTTP + WS surface: the worker's caller-facing contract (docker/orca-slicer-api/server/app.py),
+ * unchanged, plus GET /workers. Callers keep http://orca-slicer:3000.
+ */
+import fs from "node:fs";
+import http from "node:http";
+import { WebSocketServer, type WebSocket } from "ws";
+import type { Config } from "./config";
+import type { Dispatcher } from "./dispatcher";
+import type { Pool } from "./pool";
+import type { Store } from "./store";
+
+const PROFILE_CATEGORIES = new Set(["printers", "presets", "filaments"]);
+
+function json(res: http.ServerResponse, status: number, body: unknown): void {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(data) });
+  res.end(data);
+}
+
+function readBody(req: http.IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** The worker answers 400 "Model file is required" when there is no `file` upload; answer the same
+ * BEFORE the 202, so a malformed request still fails at submit as it does today. */
+export function hasModelFile(body: Buffer, contentType: string): boolean {
+  if (!/^multipart\/form-data/i.test(contentType)) return false;
+  const head = body.toString("latin1");
+  return /content-disposition:[^\r\n]*\bname="file"/i.test(head);
+}
+
+export function createServer(config: Config, store: Store, pool: Pool, dispatcher: Dispatcher): http.Server {
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      if (!res.headersSent) json(res, 500, { message: `dispatcher error: ${(e as Error).message}` });
+      else res.destroy();
+    });
+  });
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://dispatch");
+    const parts = url.pathname.split("/").filter(Boolean);
+    const method = req.method ?? "GET";
+
+    if (parts[0] === "slice") {
+      if (parts.length === 1 && method === "POST") {
+        const body = await readBody(req);
+        const ct = req.headers["content-type"] ?? "";
+        if (!hasModelFile(body, ct)) return json(res, 400, { message: "Model file is required for slicing" });
+        return json(res, 202, { jobId: dispatcher.submit(body, ct) });
+      }
+      const id = parts[1];
+      if (parts.length === 2 && method === "GET") {
+        dispatcher.reap();
+        const job = store.getJob(id);
+        if (!job) return json(res, 404, { message: "unknown job" });
+        return json(res, 200, {
+          status: job.status,
+          stage: job.stage,
+          report: job.report,
+          error: job.error,
+          diagnostic: job.diagnostic,
+        });
+      }
+      if (parts.length === 2 && method === "DELETE") {
+        dispatcher.reap();
+        dispatcher.cancel(id);
+        res.writeHead(204).end();
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "result" && method === "GET") {
+        dispatcher.reap();
+        const job = store.getJob(id);
+        if (!job) return json(res, 404, { message: "unknown job" });
+        if (job.status !== "done") return json(res, 409, { message: `job is ${job.status}, not done` });
+        const p = store.resultPath(id);
+        const size = fs.statSync(p).size;
+        res.writeHead(200, {
+          "content-type": job.resultContentType ?? "application/octet-stream",
+          "content-length": size,
+          ...(job.resultDisposition ? { "content-disposition": job.resultDisposition } : {}),
+        });
+        fs.createReadStream(p).pipe(res);
+        return;
+      }
+    }
+
+    if (parts[0] === "health" && parts.length === 1 && method === "GET") {
+      const up = pool.upWorkers();
+      return json(res, 200, {
+        ok: up.length > 0,
+        orcaVersion: pool.agreedOrcaVersion(),
+        workers: pool.workers.map((w) => ({
+          name: w.cfg.name,
+          up: w.up,
+          accepting: pool.accepting(w),
+          inFlight: w.inFlight,
+          cooldownUntil: w.cooldownUntil > Date.now() ? new Date(w.cooldownUntil).toISOString() : null,
+          lastSliceMs: store.lastSliceMs(w.cfg.name),
+          orcaVersion: w.orcaVersion,
+        })),
+      });
+    }
+
+    if (parts[0] === "workers" && parts.length === 1 && method === "GET") {
+      return json(res, 200, {
+        ladder: pool.workers.map((w) => w.cfg.name),
+        workers: pool.workers.map((w) => ({
+          name: w.cfg.name,
+          url: w.cfg.url,
+          capacity: Number.isFinite(w.cfg.capacity) ? w.cfg.capacity : null,
+          up: w.up,
+          reason: w.reason,
+          accepting: pool.accepting(w),
+          inFlight: w.inFlight,
+          cooldownUntil: w.cooldownUntil > Date.now() ? new Date(w.cooldownUntil).toISOString() : null,
+          orcaVersion: w.orcaVersion,
+          lastPollAt: w.lastPollAt ? new Date(w.lastPollAt).toISOString() : null,
+          minSliceMs: store.minSliceMs(w.cfg.name),
+          lastSliceMs: store.lastSliceMs(w.cfg.name),
+        })),
+        slices: store.recentSlices(50).map((s) => ({ ...s, at: new Date(s.at).toISOString() })),
+      });
+    }
+
+    if (parts[0] === "profiles" && (parts.length === 2 || parts.length === 3)) {
+      if (method !== "GET") {
+        // A write to one worker would desynchronise the two libraries; profiles change through the repo.
+        res.setHeader("allow", "GET");
+        return json(res, 405, { message: "profile writes are not accepted by the slicer dispatcher" });
+      }
+      if (!PROFILE_CATEGORIES.has(parts[1]) && parts.length === 2)
+        return json(res, 400, { message: "Invalid or missing category" });
+      return relayProfile(url.pathname, res);
+    }
+
+    json(res, 404, { detail: "Not Found" });
+  }
+
+  /** GET /profiles/... from the first up worker in ladder order (the next one on a transport error). */
+  async function relayProfile(pathname: string, res: http.ServerResponse): Promise<void> {
+    for (const w of pool.upWorkers()) {
+      try {
+        const r = await fetch(`${w.cfg.url}${pathname}`, { signal: AbortSignal.timeout(10_000) });
+        const body = Buffer.from(await r.arrayBuffer());
+        res.writeHead(r.status, {
+          "content-type": r.headers.get("content-type") ?? "application/json",
+          "content-length": body.length,
+        });
+        res.end(body);
+        return;
+      } catch {
+        continue;
+      }
+    }
+    json(res, 503, { message: "no slicer worker is up" });
+  }
+
+  // ---- WS /slice/{id}/events: the dispatcher's own events, replayed from the start, then live.
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    const m = /^\/slice\/([^/]+)\/events$/.exec(new URL(req.url ?? "/", "http://dispatch").pathname);
+    if (!m) {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => streamEvents(ws, m[1]));
+  });
+
+  function streamEvents(ws: WebSocket, id: string): void {
+    if (!store.getJob(id)) {
+      ws.send(JSON.stringify({ stage: "failed", error: "unknown job", report: null }));
+      ws.close();
+      return;
+    }
+    let lastSent = -1;
+    let closed = false;
+    const send = (seq: number, ev: Record<string, unknown>): void => {
+      if (closed || seq <= lastSent) return;
+      lastSent = seq;
+      ws.send(JSON.stringify(ev));
+      if (ev.stage === "done" || ev.stage === "failed") {
+        closed = true;
+        unsubscribe();
+        ws.close();
+      }
+    };
+    // Subscribe and read history in the same tick (node:sqlite is synchronous): nothing is missed.
+    const unsubscribe = store.subscribe(id, send);
+    for (const { seq, ev } of store.events(id)) send(seq, ev);
+    ws.on("close", () => {
+      closed = true;
+      unsubscribe();
+    });
+    ws.on("error", () => {});
+  }
+
+  server.on("close", () => wss.close());
+  return server;
+}

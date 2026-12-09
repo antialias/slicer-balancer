@@ -1,0 +1,26 @@
+{
+  "name": "slicer-dispatch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The slicer dispatcher: takes the orca-slicer service name and sends each slice to whichever of two identical OrcaSlicer workers is free (the attic first). Durable jobs in SQLite (node:sqlite), bodies on disk, failover per the THH slicer plan.",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "tsx": "^4.19.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.4"
+  }
+}
