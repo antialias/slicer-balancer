@@ -29,7 +29,7 @@ async function fakes(): Promise<{ attic: FakeWorker; nas: FakeWorker }> {
 }
 
 function tmpDir(): string {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "slicer-dispatch-"));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "slicer-balancer-"));
   cleanups.push(() => fs.rmSync(d, { recursive: true, force: true }));
   return d;
 }

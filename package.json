@@ -1,9 +1,9 @@
 {
-  "name": "slicer-dispatch",
+  "name": "slicer-balancer",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The slicer dispatcher: takes the orca-slicer service name and sends each slice to whichever of two identical OrcaSlicer workers is free (the attic first). Durable jobs in SQLite (node:sqlite), bodies on disk, failover per the THH slicer plan.",
+  "description": "A load balancer for OrcaSlicer workers: takes the orca-slicer service name and sends each slice to whichever worker is free (the attic first). Durable jobs in SQLite (node:sqlite), bodies on disk.",
   "engines": {
     "node": ">=22.13"
   },

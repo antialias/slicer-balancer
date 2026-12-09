@@ -1,0 +1,61 @@
+# slicer-balancer on the NAS: /volume1/docker/slicer-balancer, deployed by .woodpecker/deploy.yml
+# (scripts/deploy-nas.sh ships this file, flips .env.image and runs scripts/nas-up.sh there).
+#
+# Callers slice at http://orca-slicer:3000 on webgateway: THH's gateway (ORCA_SLICER_URL) and
+# HauntBot's bambu-printer skill. That name is this service's alias. Not Traefik-routed, no port
+# on the LAN: only containers on webgateway reach it.
+#
+# The NAS's .env (never written by a deploy; may be empty) overrides the ladder without a deploy:
+# SLICER_WORKERS=nas routes around the attic, then
+#   docker compose --env-file .env --env-file .env.image up -d
+name: slicer-balancer
+
+services:
+  slicer-balancer:
+    image: git.dev.abaci.one/antialias/slicer-balancer:${IMAGE_TAG:?IMAGE_TAG comes from .env.image}
+    container_name: slicer-balancer
+    restart: unless-stopped
+    environment:
+      - DATA_DIR=/data
+      # The ladder, in order: a job goes to the first worker that is up, under its capacity and not
+      # cooling down. Attic 1, NAS 2; past that, jobs wait in the line below (owner, 2026-12-09).
+      - SLICER_WORKERS=${SLICER_WORKERS:-attic,nas}
+      # The attic PC's worker, behind its WinNAT (platform repo, roles orca-slicer-worker and
+      # flightsim-slicer-door).
+      - SLICER_WORKER_ATTIC_URL=${SLICER_WORKER_ATTIC_URL:-http://192.168.86.46:3100}
+      - SLICER_WORKER_ATTIC_CAPACITY=1
+      # The NAS's worker: THH's orca-slicer-nas service (THH docker-compose.yml).
+      - SLICER_WORKER_NAS_URL=http://orca-slicer-nas:3000
+      - SLICER_WORKER_NAS_CAPACITY=2
+      # Past this many jobs waiting for a worker a new one is refused at once (503); a body over the
+      # size limit is refused with 413 (the largest model file on the NAS was ~20 MB on 2026-12-09).
+      - SLICER_MAX_WAITING=10
+      - SLICER_MAX_UPLOAD_MB=100
+      # A worker that REPORTS another version is not used (logged); one that reports none is (both
+      # run the same registry digest, which is what makes them identical). THH's Orca bump runbook
+      # (docs/runbook-orca-bump.md) changes this with the image.
+      - SLICER_EXPECTED_ORCA_VERSION=2.4.1
+      # Under the gateway's 180 s; bounds waiting for a worker and whether a failover can still finish.
+      - SLICER_JOB_BUDGET_S=170
+      # A RUNNING slice is never cut by the budget; only past this ceiling (HauntBot's own 600 s).
+      - SLICER_ATTEMPT_CEILING_S=600
+    volumes:
+      - /volume1/docker/slicer-balancer/data:/data
+    healthcheck:
+      # The image has no curl; node answers. /health is 200 whenever the server is up.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      # Pinned to this deploy's tag and recreated by each deploy; Watchtower stays off it.
+      - "com.centurylinklabs.watchtower.enable=false"
+    networks:
+      webgateway:
+        aliases:
+          - orca-slicer
+
+networks:
+  webgateway:
+    external: true

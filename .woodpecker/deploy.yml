@@ -1,0 +1,53 @@
+# slicer-balancer: test, build the image, run it on the NAS. Every push to main.
+#   test                  npm ci, tsc --noEmit, vitest (in-process fake workers, offline)
+#   build-and-push-image  git.dev.abaci.one/antialias/slicer-balancer:<short sha>; never :latest
+#   deploy-nas            scripts/deploy-nas.sh: compose file, .env.image flip, scripts/nas-up.sh
+#
+# Secrets (push): gitea_token (user antialias: package read/write, repository read), nas_ssh_key
+# (the dedicated slicer-balancer-ci@woodpecker key). The repo is trusted for volumes and security,
+# for the Buildah step (home-infra skills/woodpecker-ci-setup.md).
+when:
+  - event: push
+    branch: main
+
+steps:
+  - name: test
+    image: node:22.17-slim
+    commands:
+      - npm ci
+      - npm run typecheck
+      - npm test
+
+  # Daemonless Buildah on the agent's shared layer store (platform CONTRACTS.md, "CI (Woodpecker)").
+  # The dependencies stage is built first under a cache tag of its own, so a source-only commit
+  # reuses it and the wrapper's push skips the layers the registry already has (house:container-images).
+  - name: build-and-push-image
+    image: quay.io/buildah/stable:v1.43.4
+    depends_on: [test]
+    privileged: true
+    volumes:
+      - /var/lib/ci-buildah:/var/lib/ci-buildah
+    environment:
+      CONTAINERS_STORAGE_CONF: /var/lib/ci-buildah/storage.conf
+      CONTAINERS_REGISTRIES_CONF: /var/lib/ci-buildah/registries.conf
+      GITEA_TOKEN:
+        from_secret: gitea_token
+    commands:
+      - export IMAGE=git.dev.abaci.one/antialias/slicer-balancer:$(echo $CI_COMMIT_SHA | head -c 8)
+      - echo "$GITEA_TOKEN" | buildah login git.dev.abaci.one -u antialias --password-stdin
+      # --format docker: a plain manifest, which the NAS pulls.
+      - /var/lib/ci-buildah/build --layers --format docker --target prod-deps -t localhost/ci-cache/slicer-balancer:prod-deps .
+      - /var/lib/ci-buildah/build --layers --format docker -t $IMAGE -t localhost/ci-cache/slicer-balancer:final .
+      - /var/lib/ci-buildah/push $IMAGE
+      - buildah rmi $IMAGE
+
+  - name: deploy-nas
+    image: alpine:3.20
+    depends_on: [build-and-push-image]
+    environment:
+      NAS_SSH_KEY:
+        from_secret: nas_ssh_key
+      GITEA_TOKEN:
+        from_secret: gitea_token
+    commands:
+      - sh scripts/deploy-nas.sh

@@ -1,5 +1,5 @@
 /**
- * HTTP + WS surface: the worker's caller-facing contract (docker/orca-slicer-api/server/app.py),
+ * HTTP + WS surface: the worker's caller-facing contract (THH's docker/orca-slicer-api/server/app.py),
  * unchanged, plus GET /workers. Callers keep http://orca-slicer:3000.
  */
 import fs from "node:fs";

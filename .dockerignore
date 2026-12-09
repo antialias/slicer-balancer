@@ -1,5 +1,9 @@
 node_modules
 dist
 *.log
+.git
+.woodpecker
+scripts
+docker-compose.yml
 src/testing
 src/**/*.test.ts

@@ -1,4 +1,4 @@
-/** Calls to one orca-slicer-api worker (docker/orca-slicer-api/server/app.py's wire contract). */
+/** Calls to one orca-slicer-api worker (THH's docker/orca-slicer-api/server/app.py's wire contract). */
 import WebSocket from "ws";
 
 export type WorkerEvent = Record<string, unknown> & { stage?: unknown };

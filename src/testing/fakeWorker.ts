@@ -1,5 +1,5 @@
 /**
- * An in-process fake of one orca-slicer-api worker (docker/orca-slicer-api/server/app.py's wire
+ * An in-process fake of one orca-slicer-api worker (THH's docker/orca-slicer-api/server/app.py's wire
  * contract): POST /slice, WS /slice/{id}/events (replay + live), GET /slice/{id}, /result, DELETE,
  * /health, /profiles. Scriptable per submitted job: delay, progress details, done / slicer failure /
  * infrastructure death, drop the WS mid-slice, or die / restart the whole worker.
