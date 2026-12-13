@@ -179,7 +179,8 @@ Three ways, all reading the same settings:
 - **npm** (Node 22.13 or newer): `npx slicer-balancer --env-file slicer-balancer.env`, or
   `npm install -g slicer-balancer`. `deploy/example/slicer-balancer.env` is a settings file to
   start from.
-- **Homebrew:** `brew install antialias/tap/slicer-balancer`, set the workers in
+- **Homebrew:** `brew tap antialias/tap`, `brew trust antialias/tap` (Homebrew 7 loads formulae
+  only from taps you trust), `brew install slicer-balancer`; set the workers in
   `$(brew --prefix)/etc/slicer-balancer.env`, then `brew services start slicer-balancer`.
 
 `slicer-balancer --help` lists the essentials:
